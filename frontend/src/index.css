@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@theme {
+  --color-midnight-bg: #0B151B;
+  --color-midnight-panel: #172832;
+  --color-midnight-panel-subtle: #122028;
+  --color-midnight-panel-border: #1E3544;
+  --color-midnight-border-bright: #284252;
+  --color-midnight-accent: #28D7C0;
+  --color-midnight-accent-hover: #22beaa;
+  --color-midnight-accent-subtle: rgba(40, 215, 192, 0.08);
+  --color-midnight-alert: #FF5364;
+  --color-midnight-alert-subtle: rgba(255, 83, 100, 0.1);
+  --color-midnight-text: #F1F7F7;
+  --color-midnight-text-muted: #8FA3AD;
+  --color-midnight-text-dim: #526A78;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --midnight-bg: #0B151B;
+  --midnight-panel: #172832;
+  --midnight-panel-subtle: #122028;
+  --midnight-panel-border: #1E3544;
+  --midnight-border-bright: #284252;
+  --midnight-accent: #28D7C0;
+  --midnight-accent-hover: #22beaa;
+  --midnight-alert: #FF5364;
+  --midnight-text: #F1F7F7;
+  --midnight-text-muted: #8FA3AD;
+  --midnight-text-dim: #526A78;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #0B151B;
+  color: #F1F7F7;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle, polished newsroom scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #1E3544;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #284252;
+}
+
+
