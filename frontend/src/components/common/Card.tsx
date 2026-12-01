@@ -10,6 +10,7 @@ export interface CardProps {
   headerClassName?: string;
   bodyClassName?: string;
   accentBorder?: boolean;
+  variant?: 'light' | 'dark';
 }
 
 export const Card: React.FC<CardProps> = ({
@@ -22,29 +23,43 @@ export const Card: React.FC<CardProps> = ({
   headerClassName = '',
   bodyClassName = '',
   accentBorder = false,
+  variant = 'light',
 }) => {
-  const borderClasses = accentBorder
-    ? 'border-[#28D7C0]/35 bg-[#172832]'
-    : 'border-[#1E3544] bg-[#172832] hover:border-[#284252]';
+  const isDark = variant === 'dark';
+
+  const containerClasses = isDark
+    ? accentBorder
+      ? 'border-[#167D78]/60 bg-[#101820] text-[#F3F0E8]'
+      : 'border-[#23313E] bg-[#101820] text-[#F3F0E8] hover:border-[#35485B]'
+    : accentBorder
+      ? 'border-[#167D78] bg-[#FFFFFF] text-[#101820] shadow-xs'
+      : 'border-[#D9D4C7] bg-[#FFFFFF] text-[#101820] shadow-xs hover:border-[#C4BCAB]';
+
+  const headerBgClasses = isDark
+    ? 'border-[#23313E] bg-[#17222B]/90'
+    : 'border-[#D9D4C7] bg-[#FAF8F3]';
+
+  const titleColor = isDark ? 'text-[#F3F0E8]' : 'text-[#101820]';
+  const subtitleColor = isDark ? 'text-[#8E98A0]' : 'text-[#65717D]';
 
   return (
     <div
-      className={`border rounded-xl transition-colors duration-150 overflow-hidden flex flex-col ${borderClasses} ${className}`}
+      className={`border rounded-xl transition-all duration-150 overflow-hidden flex flex-col ${containerClasses} ${className}`}
     >
       {(title || actions || badge) && (
         <div
-          className={`px-5 py-3.5 border-b border-[#1E3544]/70 flex items-center justify-between gap-3 bg-[#13222B]/40 ${headerClassName}`}
+          className={`px-4 py-2.5 border-b flex items-center justify-between gap-3 ${headerBgClasses} ${headerClassName}`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             {typeof title === 'string' ? (
-              <h3 className="text-sm font-semibold text-[#F1F7F7] truncate">
+              <h3 className={`text-sm font-semibold tracking-tight truncate ${titleColor}`}>
                 {title}
               </h3>
             ) : (
               title
             )}
             {subtitle && (
-              <span className="text-xs text-[#8FA3AD] truncate font-normal">
+              <span className={`text-xs truncate font-normal ${subtitleColor}`}>
                 {subtitle}
               </span>
             )}
@@ -53,7 +68,7 @@ export const Card: React.FC<CardProps> = ({
           {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
         </div>
       )}
-      <div className={`p-5 flex-1 ${bodyClassName}`}>{children}</div>
+      <div className={`p-4 flex-1 ${bodyClassName}`}>{children}</div>
     </div>
   );
 };

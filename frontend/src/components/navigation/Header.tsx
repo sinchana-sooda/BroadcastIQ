@@ -1,97 +1,145 @@
 import React from 'react';
 import { useLiveClock } from '../../hooks/useLiveClock.ts';
-import { Button } from '../common/Button.tsx';
+import { useBroadcastStore } from '../../services/broadcastStore.tsx';
 import { StatusDot } from '../common/StatusDot.tsx';
-import { ClockIcon, RefreshCwIcon, MenuIcon, XIcon } from '../icons/Icons.tsx';
+import { ClockIcon, RefreshCwIcon, CommandIcon, SearchIcon, LayoutGridIcon } from '../icons/Icons.tsx';
 import type { ConnectionStatus } from '../../types/system.ts';
+import type { ModuleId } from '../../types/modules.ts';
 
 export interface HeaderProps {
   connectionStatus: ConnectionStatus;
   isCheckingStatus: boolean;
   onRefreshConnection: () => void;
-  isSidebarOpen: boolean;
-  onToggleSidebar: () => void;
+  activeModuleId?: ModuleId;
+  onSelectModule?: (id: ModuleId) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   connectionStatus,
   isCheckingStatus,
   onRefreshConnection,
-  isSidebarOpen,
-  onToggleSidebar,
+  activeModuleId = 'command-center',
+  onSelectModule,
 }) => {
-  const { utcTime, localTime } = useLiveClock();
+  const { istTime, utcTime, istDate } = useLiveClock();
+  const { setIsCommandBarOpen, isDemoAudioLoaded } = useBroadcastStore();
 
   return (
-    <header className="h-16 border-b border-[#1E3544] bg-[#0B151B] px-5 flex items-center justify-between gap-4 sticky top-0 z-40 select-none">
-      {/* Left: Brand Identity & Product Title */}
-      <div className="flex items-center gap-3.5">
+    <header className="h-12 border-b border-[#23313E] bg-[#101820] px-3 lg:px-4 flex items-center justify-between gap-4 sticky top-0 z-40 select-none text-[#F3F0E8]">
+      {/* Left: Indian Newsroom Masthead & Branding */}
+      <div className="flex items-center gap-3">
         <button
-          onClick={onToggleSidebar}
-          className="lg:hidden p-2 text-[#8FA3AD] hover:text-[#F1F7F7] hover:bg-[#172832] rounded-lg transition-colors cursor-pointer"
-          aria-label="Toggle navigation"
+          onClick={() => onSelectModule && onSelectModule('command-center')}
+          className="flex items-center gap-2.5 text-left cursor-pointer group"
+          title="Return to Master Newsroom Desk"
         >
-          {isSidebarOpen ? <XIcon size={18} /> : <MenuIcon size={18} />}
+          <div className="w-7 h-7 rounded bg-[#17222B] border border-[#167D78]/50 flex items-center justify-center shadow-xs group-hover:border-[#E6A23C] transition-colors">
+            <span className="font-bold text-xs text-[#E6A23C]">B<span className="text-[#167D78]">IQ</span></span>
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-serif font-bold text-sm tracking-tight text-[#F3F0E8] group-hover:text-[#E6A23C] transition-colors">
+                Broadcast<span className="text-[#167D78]">IQ</span>
+              </span>
+              <span className="hidden sm:inline-block text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#E6A23C]/20 border border-[#E6A23C]/40 text-[#E6A23C]">
+                INDIA DESK
+              </span>
+            </div>
+          </div>
         </button>
 
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#172832] border border-[#28D7C0]/30 flex items-center justify-center">
-            <span className="font-sans font-bold text-xs text-[#28D7C0]">B</span>
+        {/* View Switcher Pill */}
+        {onSelectModule && (
+          <div className="hidden xl:flex items-center p-0.5 rounded-lg bg-[#17222B] border border-[#23313E] text-[11px] font-mono ml-2">
+            <button
+              onClick={() => onSelectModule('command-center')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                activeModuleId === 'command-center'
+                  ? 'bg-[#167D78] text-white font-bold'
+                  : 'text-[#8E98A0] hover:text-[#F3F0E8]'
+              }`}
+            >
+              <LayoutGridIcon size={12} />
+              <span>Overview Desk (All 5)</span>
+            </button>
+            <button
+              onClick={() => onSelectModule('realtime-intelligence')}
+              className={`px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                activeModuleId !== 'command-center'
+                  ? 'bg-[#167D78] text-white font-bold'
+                  : 'text-[#8E98A0] hover:text-[#F3F0E8]'
+              }`}
+            >
+              <span>Module Focus</span>
+            </button>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-semibold text-base text-[#F1F7F7] tracking-tight">
-              Broadcast<span className="text-[#28D7C0]">IQ</span>
+        )}
+      </div>
+
+      {/* Center: Live Indian Standard Time & UTC Dual Clocks */}
+      <div className="hidden md:flex items-center gap-3 text-xs font-mono">
+        <div className="flex items-center gap-2 bg-[#17222B] px-3 py-1 rounded-md border border-[#23313E]">
+          <ClockIcon size={13} className="text-[#E6A23C]" />
+          <span className="text-[#8E98A0]">IST:</span>
+          <span className="text-[#F3F0E8] font-bold">{istTime}</span>
+          <span className="text-[#23313E]">|</span>
+          <span className="text-[#8E98A0]">UTC:</span>
+          <span className="text-[#8E98A0]">{utcTime}</span>
+          <span className="text-[#23313E]">|</span>
+          <span className="text-[#8E98A0] hidden lg:inline">{istDate}</span>
+        </div>
+
+        {/* Feed Health Indicator */}
+        <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#17222B] border border-[#23313E] text-[11px]">
+          <span className="text-[#78838D]">INGEST:</span>
+          {isDemoAudioLoaded ? (
+            <span className="text-[#167D78] font-medium flex items-center gap-1.5 font-mono">
+              <StatusDot status="approved" size="sm" pulse={false} />
+              DD-SDI-01 SYNC
             </span>
-            <span className="hidden sm:inline text-xs text-[#8FA3AD] font-normal border-l border-[#1E3544] pl-2">
-              Newsroom Intelligence
+          ) : (
+            <span className="text-[#8E98A0] flex items-center gap-1.5 font-mono">
+              <StatusDot status="disconnected" size="sm" pulse={false} />
+              STANDBY
             </span>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* Middle: Newsroom Clocks */}
-      <div className="hidden md:flex items-center gap-3 bg-[#172832]/80 px-3.5 py-1.5 rounded-lg border border-[#1E3544]">
-        <div className="flex items-center gap-2">
-          <ClockIcon size={14} className="text-[#28D7C0]" />
-          <span className="text-xs text-[#8FA3AD]">UTC</span>
-          <span className="font-mono text-xs font-medium text-[#F1F7F7]">
-            {utcTime}
-          </span>
-        </div>
-        <div className="w-px h-3.5 bg-[#1E3544]" />
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-[#526A78]">Station:</span>
-          <span className="font-mono text-xs text-[#8FA3AD]">
-            {localTime}
-          </span>
-        </div>
-      </div>
+      {/* Right: Search / Command Palette & Engine Health */}
+      <div className="flex items-center gap-2.5">
+        <button
+          onClick={() => setIsCommandBarOpen(true)}
+          className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#17222B] border border-[#23313E] text-xs text-[#8E98A0] hover:text-[#F3F0E8] hover:border-[#35485B] transition-colors cursor-pointer"
+          title="Open Command Palette (Ctrl+K)"
+        >
+          <SearchIcon size={13} className="text-[#E6A23C]" />
+          <span className="hidden sm:inline">Search Newsroom</span>
+          <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.2 text-[10px] bg-[#101820] border border-[#23313E] rounded text-[#8E98A0] font-mono">
+            <CommandIcon size={10} />K
+          </kbd>
+        </button>
 
-      {/* Right: Backend Connection & Refresh */}
-      <div className="flex items-center gap-3">
+        {/* Backend Connection Badge */}
         {connectionStatus === 'connected' ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#28D7C0]/10 border border-[#28D7C0]/25 text-xs text-[#28D7C0] font-medium">
-            <StatusDot status="active" size="sm" pulse />
-            <span>FastAPI Connected</span>
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#167D78]/20 border border-[#167D78]/40 text-xs text-[#167D78] font-medium font-mono">
+            <StatusDot status="approved" size="sm" pulse />
+            <span className="hidden sm:inline">API: Live</span>
           </div>
         ) : (
           <div className="flex items-center gap-1.5">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#172832] border border-[#1E3544] text-xs text-[#8FA3AD]">
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#17222B] border border-[#23313E] text-xs text-[#8E98A0] font-mono">
               <StatusDot status="disconnected" size="sm" pulse={false} />
-              <span>
-                {connectionStatus === 'connecting' ? 'Connecting to backend...' : 'Backend Disconnected'}
-              </span>
+              <span className="hidden sm:inline">API: Standby</span>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
+            <button
               onClick={onRefreshConnection}
-              isLoading={isCheckingStatus}
-              title="Check FastAPI connection"
-              className="px-2.5"
+              disabled={isCheckingStatus}
+              title="Test backend connection"
+              className="p-1.5 rounded-md bg-[#17222B] border border-[#23313E] text-[#8E98A0] hover:text-[#F3F0E8] cursor-pointer"
             >
-              <RefreshCwIcon size={13} />
-            </Button>
+              <RefreshCwIcon size={12} className={isCheckingStatus ? 'animate-spin' : ''} />
+            </button>
           </div>
         )}
       </div>

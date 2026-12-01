@@ -1,6 +1,17 @@
 import React from 'react';
 
-export type StatusDotType = 'active' | 'alert' | 'standby' | 'disconnected';
+export type StatusDotType =
+  | 'active'
+  | 'approved'
+  | 'alert'
+  | 'critical'
+  | 'standby'
+  | 'warning'
+  | 'disconnected'
+  | 'brand'
+  | 'teal'
+  | 'cyan'
+  | 'saffron';
 
 export interface StatusDotProps {
   status: StatusDotType;
@@ -23,21 +34,39 @@ export const StatusDot: React.FC<StatusDotProps> = ({
     lg: 'w-2.5 h-2.5',
   }[size];
 
-  const colorClasses = {
-    active: 'bg-[#28D7C0]',
-    alert: 'bg-[#FF5364]',
-    standby: 'bg-[#F59E0B]',
-    disconnected: 'bg-[#526A78]',
-  }[status];
+  const colorClasses: Record<StatusDotType, string> = {
+    active: 'bg-[#167D78]',
+    approved: 'bg-[#167D78]',
+    alert: 'bg-[#C9423A]',
+    critical: 'bg-[#C9423A]',
+    standby: 'bg-[#E6A23C]',
+    warning: 'bg-[#E6A23C]',
+    disconnected: 'bg-[#78838D]',
+    brand: 'bg-[#167D78]',
+    teal: 'bg-[#167D78]',
+    cyan: 'bg-[#167D78]',
+    saffron: 'bg-[#E6A23C]',
+  };
+
+  const isPulsing =
+    pulse &&
+    (status === 'alert' ||
+      status === 'critical' ||
+      status === 'active' ||
+      status === 'cyan' ||
+      status === 'teal');
 
   return (
-    <span className={`relative inline-flex items-center justify-center shrink-0 ${className}`} title={title}>
-      {pulse && (status === 'alert' || status === 'active') && (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 ${className}`}
+      title={title}
+    >
+      {isPulsing && (
         <span
-          className={`absolute inline-flex h-full w-full rounded-full opacity-60 animate-ping ${colorClasses}`}
+          className={`absolute -inset-0.5 rounded-full opacity-75 animate-ping ${colorClasses[status]}`}
         />
       )}
-      <span className={`relative inline-flex rounded-full ${sizeClasses} ${colorClasses}`} />
+      <span className={`relative rounded-full ${sizeClasses} ${colorClasses[status]}`} />
     </span>
   );
 };

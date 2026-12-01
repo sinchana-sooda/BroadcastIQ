@@ -1,7 +1,20 @@
 import React from 'react';
 import { StatusDot, type StatusDotType } from './StatusDot.tsx';
 
-export type BadgeVariant = 'accent' | 'alert' | 'warning' | 'neutral' | 'outline' | 'ghost';
+export type BadgeVariant =
+  | 'brand'
+  | 'teal'
+  | 'cyan'
+  | 'saffron'
+  | 'accent'
+  | 'alert'
+  | 'critical'
+  | 'warning'
+  | 'approved'
+  | 'neutral'
+  | 'dark'
+  | 'outline'
+  | 'ghost';
 
 export interface BadgeProps {
   children: React.ReactNode;
@@ -9,6 +22,7 @@ export interface BadgeProps {
   statusDot?: StatusDotType;
   size?: 'sm' | 'md';
   className?: string;
+  title?: string;
 }
 
 export const Badge: React.FC<BadgeProps> = ({
@@ -17,24 +31,39 @@ export const Badge: React.FC<BadgeProps> = ({
   statusDot,
   size = 'md',
   className = '',
+  title,
 }) => {
   const sizeClasses =
     size === 'sm' ? 'text-[11px] px-2 py-0.5' : 'text-xs px-2.5 py-0.5';
 
-  const variantClasses = {
-    accent: 'bg-[#28D7C0]/10 text-[#28D7C0] border border-[#28D7C0]/25',
-    alert: 'bg-[#FF5364]/10 text-[#FF5364] border border-[#FF5364]/25 font-semibold',
-    warning: 'bg-[#F59E0B]/10 text-[#F59E0B] border border-[#F59E0B]/25',
-    neutral: 'bg-[#172832] text-[#8FA3AD] border border-[#1E3544]',
-    outline: 'bg-transparent text-[#8FA3AD] border border-[#1E3544]',
-    ghost: 'bg-[#122028] text-[#8FA3AD]',
-  }[variant];
+  const variantClasses: Record<BadgeVariant, string> = {
+    brand: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
+    teal: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
+    cyan: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
+    saffron: 'bg-[#E6A23C]/15 text-[#96630E] border border-[#E6A23C]/40 font-semibold',
+    accent: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
+    alert: 'bg-[#C9423A]/15 text-[#C9423A] border border-[#C9423A]/30 font-semibold',
+    critical: 'bg-[#C9423A]/15 text-[#C9423A] border border-[#C9423A]/30 font-semibold',
+    warning: 'bg-[#E6A23C]/15 text-[#96630E] border border-[#E6A23C]/40 font-medium',
+    approved: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
+    neutral: 'bg-[#EAE5D9] text-[#65717D] border border-[#D9D4C7]',
+    dark: 'bg-[#17222B] text-[#F3F0E8] border border-[#23313E]',
+    outline: 'bg-transparent text-[#65717D] border border-[#D9D4C7]',
+    ghost: 'bg-[#F9F7F1] text-[#65717D]',
+  };
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-sans font-medium rounded-full select-none ${sizeClasses} ${variantClasses} ${className}`}
+      title={title}
+      className={`inline-flex items-center gap-1.5 font-sans rounded-full select-none ${sizeClasses} ${variantClasses[variant]} ${className}`}
     >
-      {statusDot && <StatusDot status={statusDot} size="sm" pulse={statusDot === 'alert'} />}
+      {statusDot && (
+        <StatusDot
+          status={statusDot}
+          size="sm"
+          pulse={statusDot === 'alert' || statusDot === 'active'}
+        />
+      )}
       {children}
     </span>
   );

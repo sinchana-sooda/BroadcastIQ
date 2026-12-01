@@ -12,22 +12,22 @@ export const FooterStatus: React.FC<FooterStatusProps> = ({
   activeModule,
 }) => {
   return (
-    <footer className="h-8 border-t border-[#1E3544] bg-[#0B151B] px-5 flex items-center justify-between text-xs text-[#8FA3AD] select-none shrink-0">
+    <footer className="h-7 border-t border-[#23313E] bg-[#101820] px-4 flex items-center justify-between text-[11px] text-[#8E98A0] select-none shrink-0 font-mono">
       <div className="flex items-center gap-2 truncate">
-        <span className="text-[#F1F7F7] font-medium">{activeModule.name}</span>
-        <span className="text-[#526A78] hidden sm:inline">—</span>
-        <span className="text-[#526A78] hidden sm:inline">{activeModule.tagline}</span>
+        <span className="text-[#E6A23C] font-semibold">{activeModule.name.toUpperCase()}</span>
+        <span className="text-[#23313E]">—</span>
+        <span className="text-[#78838D] hidden sm:inline font-sans truncate">{activeModule.tagline}</span>
       </div>
 
-      <div className="flex items-center gap-4 shrink-0 text-xs text-[#526A78]">
+      <div className="flex items-center gap-3 shrink-0">
         <span>
-          FastAPI:{' '}
-          <span className={connectionStatus === 'connected' ? 'text-[#28D7C0]' : 'text-[#8FA3AD]'}>
-            {connectionStatus === 'connected' ? 'Online' : 'Not Connected'}
+          NEWSROOM ENGINE:{' '}
+          <span className={connectionStatus === 'connected' ? 'text-[#167D78] font-bold' : 'text-[#78838D]'}>
+            {connectionStatus === 'connected' ? 'FASTAPI ONLINE' : 'STANDBY'}
           </span>
         </span>
-        <span className="hidden md:inline">|</span>
-        <span className="hidden md:inline">BroadcastIQ v1.0</span>
+        <span className="text-[#23313E]">|</span>
+        <span className="text-[#78838D] hidden md:inline">SYSTEM: INDIAN NEWSROOM BROADCAST SPEC</span>
       </div>
     </footer>
   );

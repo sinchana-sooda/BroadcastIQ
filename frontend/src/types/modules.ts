@@ -1,8 +1,10 @@
 /**
- * BroadcastIQ - Five Official Core Modules
+ * BroadcastIQ - Five Official Core Modules + Unified Command Centre
+ * Indian Broadcast Newsroom Specification
  */
 
 export type ModuleId =
+  | 'command-center'
   | 'realtime-intelligence'
   | 'story-context'
   | 'field-connect'
@@ -21,49 +23,59 @@ export interface ModuleDefinition {
 
 export const BROADCAST_MODULES: ModuleDefinition[] = [
   {
-    id: 'realtime-intelligence',
-    name: 'Real-Time Broadcast Intelligence',
-    shortName: 'Live Intelligence',
-    tagline: 'Real-time broadcast monitoring, speech extraction & live telemetry',
+    id: 'command-center',
+    name: 'Command Centre',
+    shortName: 'Overview',
+    tagline: 'Unified Indian broadcast newsroom desk combining all five intelligence engines',
     description:
-      'Continuous monitoring of live ingest streams, real-time transcription, key entity tagging, and instant news desk cues.',
+      'Master broadcast console displaying live intelligence, story progression, ground dispatches, graphics production, and memory archives.',
+    iconName: 'LayoutGrid',
+    badge: 'DESK',
+  },
+  {
+    id: 'realtime-intelligence',
+    name: 'Live Intelligence',
+    shortName: 'Live Ingest',
+    tagline: 'Real-time broadcast monitoring, speech transcription & event detection',
+    description:
+      'Real-time broadcast monitoring, speech recognition, entity extraction, and live newsroom intelligence.',
     iconName: 'Radio',
-    badge: 'CORE',
+    badge: 'LIVE',
   },
   {
     id: 'story-context',
-    name: 'Smart Story & Broadcast Context',
+    name: 'Story Context',
     shortName: 'Story Context',
-    tagline: 'Deep contextual background, historical links & narrative intelligence',
+    tagline: 'Track developing stories, interruptions and resumption across broadcasts',
     description:
-      'Automated background context aggregation, historical reporting timelines, and cross-story correlation for editorial anchors.',
-    iconName: 'Sparkles',
+      'Visual narrative timeline tracking story progression, interruption durations, resumption points, and narrative changes.',
+    iconName: 'Layers',
   },
   {
     id: 'field-connect',
-    name: 'Field-to-Studio Connect',
+    name: 'Field Connect',
     shortName: 'Field Connect',
-    tagline: 'Direct live reporter synchronization, low-latency cueing & intake',
+    tagline: 'Connect ground reporters with the studio and organise field updates',
     description:
-      'Bidirectional live bridge connecting on-the-ground correspondents with the main control room rundown and teleprompter cues.',
-    iconName: 'Video',
+      'Geospatial tactical map of active correspondents, incident locations, and real-time dispatch streams with routing actions.',
+    iconName: 'MapPin',
   },
   {
     id: 'display-engine',
-    name: 'Intelligent Broadcast Display Engine',
-    shortName: 'Display Engine',
-    tagline: 'Dynamic on-air graphics orchestration, lower-thirds & video wall feed',
+    name: 'Display Studio',
+    shortName: 'Display Studio',
+    tagline: 'Create, preview and approve broadcast-ready graphics',
     description:
-      'Automated lower-third generation, broadcast graphics orchestration, ticker data feeds, and studio video wall synchronization.',
-    iconName: 'Monitor',
+      'True 16:9 broadcast-safe graphics preview canvas, lower-third asset queue, and human-in-the-loop approval workflow.',
+    iconName: 'Tv',
   },
   {
     id: 'broadcast-memory',
-    name: 'Broadcast Memory + Ask the Broadcast',
+    name: 'Broadcast Memory',
     shortName: 'Broadcast Memory',
-    tagline: 'Archival memory store & conversational newsroom query intelligence',
+    tagline: 'Search historical broadcasts and retrieve evidence-backed information',
     description:
-      'Semantic archive search across past broadcasts, transcripts, audio segments, and interactive newsroom knowledge query engine.',
-    iconName: 'Archive',
+      'Search-first archival workspace retrieving grounded transcript evidence, soundbites, and contextual frequency analytics.',
+    iconName: 'Database',
   },
 ];

@@ -1,6 +1,7 @@
 import React from 'react';
-import type { ModuleDefinition } from '../../types/modules.ts';
+import type { ModuleDefinition, ModuleId } from '../../types/modules.ts';
 import type { ConnectionStatus } from '../../types/system.ts';
+import { UnifiedCommandDesk } from './UnifiedCommandDesk.tsx';
 import { RealtimeIntelligenceView } from './RealtimeIntelligenceView.tsx';
 import { StoryContextView } from './StoryContextView.tsx';
 import { FieldConnectView } from './FieldConnectView.tsx';
@@ -12,6 +13,7 @@ export interface ModuleWorkspaceProps {
   connectionStatus: ConnectionStatus;
   onRefreshConnection: () => void;
   isCheckingStatus: boolean;
+  onSelectModule: (id: ModuleId) => void;
 }
 
 export const ModuleWorkspace: React.FC<ModuleWorkspaceProps> = ({
@@ -19,8 +21,18 @@ export const ModuleWorkspace: React.FC<ModuleWorkspaceProps> = ({
   connectionStatus,
   onRefreshConnection,
   isCheckingStatus,
+  onSelectModule,
 }) => {
   switch (module.id) {
+    case 'command-center':
+      return (
+        <UnifiedCommandDesk
+          connectionStatus={connectionStatus}
+          onRefreshConnection={onRefreshConnection}
+          isCheckingStatus={isCheckingStatus}
+          onSelectModule={onSelectModule}
+        />
+      );
     case 'realtime-intelligence':
       return (
         <RealtimeIntelligenceView
@@ -63,10 +75,11 @@ export const ModuleWorkspace: React.FC<ModuleWorkspaceProps> = ({
       );
     default:
       return (
-        <RealtimeIntelligenceView
+        <UnifiedCommandDesk
           connectionStatus={connectionStatus}
           onRefreshConnection={onRefreshConnection}
           isCheckingStatus={isCheckingStatus}
+          onSelectModule={onSelectModule}
         />
       );
   }

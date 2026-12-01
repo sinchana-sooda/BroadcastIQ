@@ -1,12 +1,17 @@
-import { useState, useMemo } from 'react';
-import { BROADCAST_MODULES, type ModuleId } from './types/modules.ts';
-import { useSystemStatus } from './hooks/useSystemStatus.ts';
+import { useMemo } from 'react';
+import { BROADCAST_MODULES } from './types/modules.ts';
+import { BroadcastStoreProvider, useBroadcastStore } from './services/broadcastStore.tsx';
 import { AppShell } from './layouts/AppShell.tsx';
 import { ModuleWorkspace } from './components/modules/ModuleWorkspace.tsx';
 
-function App() {
-  const [activeModuleId, setActiveModuleId] = useState<ModuleId>('realtime-intelligence');
-  const { engineState, isChecking, checkConnection } = useSystemStatus();
+function AppInner() {
+  const {
+    activeModuleId,
+    setActiveModuleId,
+    connectionStatus,
+    isCheckingStatus,
+    refreshConnection,
+  } = useBroadcastStore();
 
   const activeModule = useMemo(() => {
     return (
@@ -19,17 +24,26 @@ function App() {
     <AppShell
       activeModule={activeModule}
       onSelectModule={setActiveModuleId}
-      connectionStatus={engineState.status}
-      isCheckingStatus={isChecking}
-      onRefreshConnection={checkConnection}
+      connectionStatus={connectionStatus}
+      isCheckingStatus={isCheckingStatus}
+      onRefreshConnection={refreshConnection}
     >
       <ModuleWorkspace
         module={activeModule}
-        connectionStatus={engineState.status}
-        onRefreshConnection={checkConnection}
-        isCheckingStatus={isChecking}
+        connectionStatus={connectionStatus}
+        onRefreshConnection={refreshConnection}
+        isCheckingStatus={isCheckingStatus}
+        onSelectModule={setActiveModuleId}
       />
     </AppShell>
+  );
+}
+
+function App() {
+  return (
+    <BroadcastStoreProvider>
+      <AppInner />
+    </BroadcastStoreProvider>
   );
 }
 
