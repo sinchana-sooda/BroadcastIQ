@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import type { ConnectionStatus } from '../../types/system.ts';
 import { useBroadcastStore } from '../../services/broadcastStore.tsx';
+import { broadcastAudioEngine } from '../../services/audioEngine.ts';
+import { STORY_CONTEXT_RECORDS } from '../../data/demoFeeds.ts';
+import { useI18n } from '../../i18n/I18nContext.tsx';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
+import { Input } from '../common/Input.tsx';
 import { StatusDot } from '../common/StatusDot.tsx';
 import {
   MapPinIcon,
@@ -12,6 +16,7 @@ import {
   PauseIcon,
   TvIcon,
   FilterIcon,
+  LayersIcon,
 } from '../icons/Icons.tsx';
 
 export interface ModuleViewProps {
@@ -20,21 +25,20 @@ export interface ModuleViewProps {
   isCheckingStatus: boolean;
 }
 
-interface TacticalFieldMarker {
+interface SimulatedFieldUnit {
   id: string;
   name: string;
   role: string;
   region: 'bengaluru' | 'national';
   status: 'active' | 'en-route' | 'critical';
-  x: number; // percentage
-  y: number; // percentage
+  x: number;
+  y: number;
   locationName: string;
-  latencyMs: number;
+  linkType: string;
   batteryLevel: string;
-  signalStrength: string;
 }
 
-const INDIAN_FIELD_MARKERS: TacticalFieldMarker[] = [
+const SIMULATED_FIELD_UNITS: SimulatedFieldUnit[] = [
   {
     id: 'rep-rohan',
     name: 'Rohan Sengupta',
@@ -43,23 +47,21 @@ const INDIAN_FIELD_MARKERS: TacticalFieldMarker[] = [
     status: 'active',
     x: 42,
     y: 34,
-    locationName: 'Vidhana Soudha — Press Gallery Gate 3',
-    latencyMs: 14,
-    batteryLevel: '91%',
-    signalStrength: '5G Bonded (Airtel/Jio Live Link)',
+    locationName: 'Vidhana Soudha — Press Gallery, Bengaluru',
+    linkType: 'Demo 5G Bonded Link',
+    batteryLevel: '91% (Demo)',
   },
   {
     id: 'rep-ananya',
     name: 'Ananya Deshmukh',
-    role: 'Transit & Infrastructure Correspondent',
+    role: 'Infrastructure & Civic Desk',
     region: 'bengaluru',
-    status: 'active',
+    status: 'critical',
     x: 68,
-    y: 56,
-    locationName: 'Bellandur / Ecospace Junction (Outer Ring Road)',
-    latencyMs: 22,
-    batteryLevel: '84%',
-    signalStrength: 'OB Van Satellite Uplink',
+    y: 58,
+    locationName: 'Bellandur / Ecospace Junction, ORR',
+    linkType: 'Demo OB Van Uplink',
+    batteryLevel: '84% (Demo)',
   },
   {
     id: 'rep-vikram',
@@ -67,165 +69,294 @@ const INDIAN_FIELD_MARKERS: TacticalFieldMarker[] = [
     role: 'Parliament Bureau Chief',
     region: 'national',
     status: 'active',
-    x: 32,
-    y: 28,
+    x: 34,
+    y: 30,
     locationName: 'Parliament House Media Enclosure, New Delhi',
-    latencyMs: 18,
-    batteryLevel: '95%',
-    signalStrength: 'Leased Optical Line (1 Gbps)',
+    linkType: 'Demo Optical Studio Line',
+    batteryLevel: '95% (Demo)',
   },
   {
     id: 'rep-deepak',
     name: 'Deepak Narayanan',
-    role: 'Financial Markets & RBI Bureau',
+    role: 'Financial & RBI Bureau',
     region: 'national',
     status: 'en-route',
-    x: 72,
-    y: 70,
-    locationName: 'RBI HQ / Mint Road Media Room, Mumbai',
-    latencyMs: 26,
-    batteryLevel: '76%',
-    signalStrength: 'Microwave Field Link',
+    x: 70,
+    y: 68,
+    locationName: 'RBI Mint Road HQ, Mumbai',
+    linkType: 'Demo Microwave Link',
+    batteryLevel: '76% (Demo)',
   },
 ];
 
 export const FieldConnectView: React.FC<ModuleViewProps> = () => {
-  const { fieldDispatches, pushDispatchToLive, sendDispatchToDisplayStudio } =
-    useBroadcastStore();
+  const {
+    fieldDispatches,
+    addFieldDispatch,
+    pushDispatchToLive,
+    sendDispatchToDisplayStudio,
+    setActiveStoryId,
+    setActiveModuleId,
+  } = useBroadcastStore();
+  const { t, asrLanguage } = useI18n();
 
   const [activeMapRegion, setActiveMapRegion] = useState<'bengaluru' | 'national'>('bengaluru');
   const [selectedReporterId, setSelectedReporterId] = useState<string>('rep-rohan');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [filterLocation, setFilterLocation] = useState<string>('ALL');
 
-  const visibleMarkers = INDIAN_FIELD_MARKERS.filter(
+  // New simulated dispatch composer state
+  const [showComposer, setShowComposer] = useState(false);
+  const [composerUnitId, setComposerUnitId] = useState<string>('rep-rohan');
+  const [composerStoryId, setComposerStoryId] = useState<string>('story-transit');
+  const [composerUpdate, setComposerUpdate] = useState('');
+  const [composerPriority, setComposerPriority] = useState<'active' | 'critical'>('active');
+
+  const visibleMarkers = SIMULATED_FIELD_UNITS.filter(
     (m) => m.region === activeMapRegion || filterLocation === m.id
   );
 
   const selectedMarker =
-    INDIAN_FIELD_MARKERS.find((m) => m.id === selectedReporterId) || INDIAN_FIELD_MARKERS[0];
+    SIMULATED_FIELD_UNITS.find((m) => m.id === selectedReporterId) || SIMULATED_FIELD_UNITS[0];
+
+  const selectedUnitDispatch = fieldDispatches.find(
+    (d) => d.reporterId === selectedMarker.id && d.storyId
+  );
+  const selectedUnitStory = selectedUnitDispatch?.storyId
+    ? STORY_CONTEXT_RECORDS[selectedUnitDispatch.storyId]
+    : undefined;
 
   const filteredDispatches = fieldDispatches.filter((d) => {
     if (filterLocation === 'ALL') return true;
     return d.reporterId === filterLocation;
   });
 
+  const handleToggleVoicePreview = (id: string, text: string) => {
+    if (playingAudioId === id) {
+      broadcastAudioEngine.stopSpeech();
+      setPlayingAudioId(null);
+    } else {
+      setPlayingAudioId(id);
+      broadcastAudioEngine.speakSegment(text, 'reporter', asrLanguage, () => {
+        setPlayingAudioId((prev) => (prev === id ? null : prev));
+      });
+    }
+  };
+
+  const handleSubmitFieldReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!composerUpdate.trim()) return;
+
+    const unit =
+      SIMULATED_FIELD_UNITS.find((u) => u.id === composerUnitId) || SIMULATED_FIELD_UNITS[0];
+    const story =
+      STORY_CONTEXT_RECORDS[composerStoryId] || STORY_CONTEXT_RECORDS['story-transit'];
+
+    // Estimate a voice-note duration so the new dispatch exposes the preview player.
+    const wordCount = composerUpdate.trim().split(/\s+/).filter(Boolean).length;
+    const previewSeconds = Math.max(4, Math.round(wordCount / 2.4));
+    const previewDuration = `${Math.floor(previewSeconds / 60)}:${String(
+      previewSeconds % 60
+    ).padStart(2, '0')}`;
+
+    const created = addFieldDispatch({
+      reporterId: unit.id,
+      reporterName: unit.name,
+      location: unit.locationName,
+      storyId: story.id,
+      storyTag: story.headline.slice(0, 32),
+      summary: composerUpdate.trim().slice(0, 88),
+      textUpdate: composerUpdate.trim(),
+      audioDuration: previewDuration,
+      status: composerPriority,
+    });
+
+    if (composerPriority === 'critical') {
+      pushDispatchToLive(created, false);
+    }
+
+    setComposerUpdate('');
+    setShowComposer(false);
+  };
+
   return (
-    <div className="space-y-4 max-w-7xl mx-auto select-none">
-      {/* Editorial Control Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 bg-white border border-[#E2DDD3] rounded-xl shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#E6A23C]/15 border border-[#E6A23C]/30 flex items-center justify-center text-[#E6A23C]">
+    <div className="space-y-4 max-w-[1560px] mx-auto">
+      {/* Header Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-4 py-3 bg-[#101724] border border-[#222E42] rounded-xl shadow-md">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/35 flex items-center justify-center text-[#F59E0B] shrink-0">
             <MapPinIcon size={16} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-serif text-lg font-bold text-[#101820] tracking-tight">
-                Field-to-Studio Operational Desk
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-semibold text-[#F8FAFC] tracking-tight">
+                {t.field.title}
               </h1>
               <Badge variant="saffron" size="sm">
-                4 REGISTERED BUREAUS
+                {t.field.simulatedUnitBadge}
               </Badge>
             </div>
-            <p className="text-xs text-[#78838D]">
-              Tactical telemetry and field updates synchronized with live rundown
-            </p>
+            <p className="text-xs text-[#94A3B8]">{t.field.simulatedTelemetryNotice}</p>
           </div>
         </div>
 
-        {/* Region Switcher Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-[#F3F0E8] rounded-lg border border-[#E2DDD3]">
-          <button
-            onClick={() => {
-              setActiveMapRegion('bengaluru');
-              setSelectedReporterId('rep-rohan');
-            }}
-            className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-              activeMapRegion === 'bengaluru'
-                ? 'bg-[#101820] text-white shadow-xs'
-                : 'text-[#78838D] hover:text-[#101820]'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-[#0B111C] rounded-lg border border-[#222E42]">
+            <button
+              onClick={() => {
+                setActiveMapRegion('bengaluru');
+                setSelectedReporterId('rep-rohan');
+                setFilterLocation('ALL');
+              }}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                activeMapRegion === 'bengaluru'
+                  ? 'bg-[#14B8A6] text-[#090E17]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              {t.field.bengaluruSector}
+            </button>
+            <button
+              onClick={() => {
+                setActiveMapRegion('national');
+                setSelectedReporterId('rep-vikram');
+                setFilterLocation('ALL');
+              }}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                activeMapRegion === 'national'
+                  ? 'bg-[#14B8A6] text-[#090E17]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              {t.field.nationalBureaus}
+            </button>
+          </div>
+
+          <Button
+            variant="saffron"
+            size="sm"
+            onClick={() => setShowComposer((prev) => !prev)}
           >
-            Bengaluru Metro Desk
-          </button>
-          <button
-            onClick={() => {
-              setActiveMapRegion('national');
-              setSelectedReporterId('rep-vikram');
-            }}
-            className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-              activeMapRegion === 'national'
-                ? 'bg-[#101820] text-white shadow-xs'
-                : 'text-[#78838D] hover:text-[#101820]'
-            }`}
-          >
-            National Bureaus (Delhi / Mumbai)
-          </button>
+            {t.field.newFieldReportBtn}
+          </Button>
         </div>
       </div>
 
-      {/* Main Two-Column Layout */}
+      {/* Optional Simulated Dispatch Composer */}
+      {showComposer && (
+        <Card title={t.field.newFieldReportBtn} subtitle={t.field.routesToLiveDesk}>
+          <form onSubmit={handleSubmitFieldReport} className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+            <div className="md:col-span-3 space-y-1">
+              <label className="text-[11px] text-[#94A3B8] block">{t.field.reporterLabel}</label>
+              <select
+                value={composerUnitId}
+                onChange={(e) => setComposerUnitId(e.target.value)}
+                className="w-full bg-[#0B111C] text-[#F8FAFC] border border-[#222E42] rounded-lg px-2.5 py-2 outline-none"
+              >
+                {SIMULATED_FIELD_UNITS.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.locationName.split('—')[0].trim()})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-3 space-y-1">
+              <label className="text-[11px] text-[#94A3B8] block">{t.field.storyTagLabel}</label>
+              <select
+                value={composerStoryId}
+                onChange={(e) => setComposerStoryId(e.target.value)}
+                className="w-full bg-[#0B111C] text-[#F8FAFC] border border-[#222E42] rounded-lg px-2.5 py-2 outline-none"
+              >
+                {Object.values(STORY_CONTEXT_RECORDS).map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.headline.slice(0, 46)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-4">
+              <Input
+                label={t.field.dispatchUpdateLabel}
+                placeholder={t.field.updatePlaceholder}
+                value={composerUpdate}
+                onChange={(e) => setComposerUpdate(e.target.value)}
+              />
+            </div>
+
+            <div className="md:col-span-2 flex flex-col justify-end gap-1.5">
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setComposerPriority((p) => (p === 'active' ? 'critical' : 'active'))
+                  }
+                  className={`flex-1 py-1.5 px-2 rounded-lg font-mono text-[11px] border cursor-pointer ${
+                    composerPriority === 'critical'
+                      ? 'bg-[#DC2626]/20 border-[#DC2626] text-[#FCA5A5]'
+                      : 'bg-[#0B111C] border-[#222E42] text-[#94A3B8]'
+                  }`}
+                >
+                  {composerPriority === 'critical' ? t.field.urgent : t.field.standard}
+                </button>
+                <Button type="submit" variant="primary" size="sm">
+                  {t.field.submitReportBtn}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Main Two-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* A. LEFT — TACTICAL MAP (~50% - 6 of 12 cols) */}
+        {/* LEFT — SIMULATED BUREAU POSITION GRID (6 cols) */}
         <div className="lg:col-span-6 space-y-4">
           <Card
-            variant="light"
-            title={activeMapRegion === 'bengaluru' ? 'Bengaluru Metropolitan Tactical Grid' : 'National Bureau Network'}
-            subtitle={activeMapRegion === 'bengaluru' ? 'Outer Ring Road & Vidhana Soudha Sector' : 'Parliament & Financial Desks'}
-            badge={<Badge variant="dark" size="sm">GPS TELEMETRY</Badge>}
+            title={
+              activeMapRegion === 'bengaluru'
+                ? t.field.bengaluruBureaus
+                : t.field.delhiMumbai
+            }
+            subtitle={t.field.simulatedTelemetryNotice}
+            badge={<Badge variant="outline" size="sm">{t.field.simulatedPositions}</Badge>}
           >
             <div className="space-y-3">
-              {/* Tactical Dark Radar Canvas */}
-              <div className="relative aspect-4/3 w-full bg-[#101820] border border-[#2A3746] rounded-xl overflow-hidden select-none">
-                {/* Tactical grid background lines */}
-                <svg className="absolute inset-0 w-full h-full opacity-20 pointer-events-none">
+              <div className="relative aspect-4/3 w-full bg-[#070B12] border border-[#222E42] rounded-xl overflow-hidden select-none">
+                <svg className="absolute inset-0 w-full h-full opacity-25 pointer-events-none">
                   <defs>
-                    <pattern id="field-grid" width="30" height="30" patternUnits="userSpaceOnUse">
-                      <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#78838D" strokeWidth="0.5" />
+                    <pattern id="field-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#32435E" strokeWidth="0.6" />
                     </pattern>
                   </defs>
                   <rect width="100%" height="100%" fill="url(#field-grid)" />
-                  {/* Concentric radar range rings */}
-                  <circle cx="50%" cy="50%" r="28%" fill="none" stroke="#E6A23C" strokeWidth="0.8" strokeDasharray="3 3" opacity="0.3" />
-                  <circle cx="50%" cy="50%" r="44%" fill="none" stroke="#167D78" strokeWidth="0.8" strokeDasharray="3 3" opacity="0.3" />
-                  {/* Stylized arterial transit / transit corridor line */}
+                  <circle cx="50%" cy="50%" r="28%" fill="none" stroke="#14B8A6" strokeWidth="0.8" strokeDasharray="3 3" opacity="0.35" />
+                  <circle cx="50%" cy="50%" r="44%" fill="none" stroke="#F59E0B" strokeWidth="0.8" strokeDasharray="3 3" opacity="0.25" />
                   <path
                     d="M 20,220 Q 140,160 260,190 T 480,120"
                     fill="none"
-                    stroke="#E6A23C"
+                    stroke="#14B8A6"
                     strokeWidth="1.5"
                     strokeDasharray="4 4"
-                    opacity="0.5"
-                  />
-                  <path
-                    d="M 120,40 Q 220,140 320,290"
-                    fill="none"
-                    stroke="#167D78"
-                    strokeWidth="1.5"
-                    strokeDasharray="3 3"
-                    opacity="0.4"
+                    opacity="0.45"
                   />
                 </svg>
 
-                {/* Region watermark */}
                 <div className="absolute top-3 left-3 pointer-events-none">
-                  <span className="font-mono text-[10px] text-[#78838D] uppercase tracking-wider block">
-                    SECTOR: {activeMapRegion === 'bengaluru' ? 'KA-BLR-ORR' : 'IN-DEL-BOM'}
-                  </span>
-                  <span className="font-mono text-[9px] text-[#E6A23C]">
-                    LAT: 12.9716° N • LON: 77.5946° E
+                  <span className="font-mono text-[10px] text-[#94A3B8] uppercase tracking-wider block">
+                    {t.field.sectorLabel}: {activeMapRegion === 'bengaluru' ? t.field.bengaluruDemo : t.field.delhiMumbaiDemo}
                   </span>
                 </div>
 
-                {/* Coordinate Markers on Map */}
                 {visibleMarkers.map((marker) => {
                   const isSelected = selectedReporterId === marker.id;
                   const colorClass =
-                    marker.status === 'active'
-                      ? 'bg-[#E6A23C] border-white shadow-[0_0_12px_rgba(230,162,60,0.5)]'
+                    marker.status === 'critical'
+                      ? 'bg-[#DC2626] border-white'
                       : marker.status === 'en-route'
-                        ? 'bg-[#167D78] border-white'
-                        : 'bg-[#C9423A] border-white shadow-[0_0_12px_rgba(201,66,58,0.5)]';
+                        ? 'bg-[#F59E0B] border-white'
+                        : 'bg-[#14B8A6] border-white';
 
                   return (
                     <button
@@ -235,28 +366,25 @@ export const FieldConnectView: React.FC<ModuleViewProps> = () => {
                         setFilterLocation(marker.id);
                       }}
                       style={{ left: `${marker.x}%`, top: `${marker.y}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 group cursor-pointer focus:outline-none"
+                      className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer focus:outline-none"
                     >
-                      {/* Pulse ring for active selection */}
                       {isSelected && (
                         <span
-                          className={`absolute -inset-2 rounded-full opacity-60 animate-ping ${
-                            marker.status === 'critical' ? 'bg-[#C9423A]' : 'bg-[#E6A23C]'
+                          className={`absolute -inset-2 rounded-full opacity-55 animate-ping ${
+                            marker.status === 'critical' ? 'bg-[#EF4444]' : 'bg-[#14B8A6]'
                           }`}
                         />
                       )}
 
-                      {/* Map Pin Dot */}
                       <div
                         className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition-transform ${colorClass} ${
                           isSelected ? 'scale-125' : 'hover:scale-110'
                         }`}
                       >
-                        <span className="w-1.5 h-1.5 bg-[#101820] rounded-full" />
+                        <span className="w-1.5 h-1.5 bg-[#090E17] rounded-full" />
                       </div>
 
-                      {/* Floating Reporter Label */}
-                      <div className="absolute top-5 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#101820]/95 border border-[#2A3746] px-2 py-0.5 rounded text-[10px] font-semibold text-white shadow-lg pointer-events-none">
+                      <div className="absolute top-5 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#101724]/95 border border-[#32435E] px-2 py-0.5 rounded text-[10px] font-semibold text-[#F8FAFC] shadow-lg pointer-events-none">
                         {marker.name}
                       </div>
                     </button>
@@ -264,76 +392,113 @@ export const FieldConnectView: React.FC<ModuleViewProps> = () => {
                 })}
               </div>
 
-              {/* Selected Reporter Telemetry Card */}
-              <div className="p-3.5 rounded-xl bg-[#F9F7F3] border border-[#E2DDD3] space-y-2.5 text-xs">
-                <div className="flex items-center justify-between border-b border-[#E2DDD3] pb-2">
+              {/* Selected Simulated Unit Details */}
+              <div className="p-3.5 rounded-xl bg-[#0B111C] border border-[#222E42] space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#222E42] pb-2">
                   <div className="flex items-center gap-2">
                     <StatusDot
                       status={
-                        selectedMarker.status === 'active'
-                          ? 'active'
-                          : selectedMarker.status === 'critical'
-                            ? 'alert'
-                            : 'standby'
+                        selectedMarker.status === 'critical'
+                          ? 'alert'
+                          : selectedMarker.status === 'en-route'
+                            ? 'standby'
+                            : 'active'
                       }
                       size="sm"
                     />
-                    <span className="font-serif font-bold text-sm text-[#101820]">
+                    <span className="font-semibold text-sm text-[#F8FAFC]">
                       {selectedMarker.name}
                     </span>
-                    <span className="text-[#78838D] text-[11px]">({selectedMarker.role})</span>
+                    <span className="text-[#94A3B8] text-[11px]">({selectedMarker.role})</span>
                   </div>
-                  <span className="text-[11px] font-mono font-semibold text-[#167D78] bg-[#167D78]/10 px-2 py-0.5 rounded">
-                    LATENCY: {selectedMarker.latencyMs}ms
-                  </span>
+                  <Badge variant="neutral" size="sm">
+                    {t.field.simulatedUnitBadge}
+                  </Badge>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                   <div>
-                    <span className="text-[#78838D] block text-[10px] uppercase font-semibold">Deployment:</span>
-                    <span className="text-[#101820] font-medium">{selectedMarker.locationName}</span>
+                    <span className="text-[#64748B] block uppercase font-semibold">
+                      {t.field.deployment}:
+                    </span>
+                    <span className="text-[#F8FAFC] font-medium">{selectedMarker.locationName}</span>
                   </div>
                   <div>
-                    <span className="text-[#78838D] block text-[10px] uppercase font-semibold">Telemetry Link:</span>
-                    <span className="text-[#101820] font-medium">{selectedMarker.signalStrength}</span>
+                    <span className="text-[#64748B] block uppercase font-semibold">
+                      {t.field.linkType}:
+                    </span>
+                    <span className="text-[#14B8A6] font-medium">{selectedMarker.linkType}</span>
                   </div>
                   <div>
-                    <span className="text-[#78838D] block text-[10px] uppercase font-semibold">Field Battery:</span>
-                    <span className="text-[#101820] font-mono font-bold">{selectedMarker.batteryLevel}</span>
+                    <span className="text-[#64748B] block uppercase font-semibold">
+                      {t.field.battery}:
+                    </span>
+                    <span className="text-[#F8FAFC] font-mono">{selectedMarker.batteryLevel}</span>
                   </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#222E42] flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[#64748B] block uppercase font-semibold text-[11px]">
+                      {t.field.assignedStory}:
+                    </span>
+                    {selectedUnitStory ? (
+                      <span className="text-[#F8FAFC] font-medium text-xs">
+                        {selectedUnitStory.headline}
+                      </span>
+                    ) : (
+                      <span className="text-[#64748B] text-[11px]">
+                        {t.field.noAssignedStory}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedUnitStory && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setActiveStoryId(selectedUnitStory.id);
+                        setActiveModuleId('story-context');
+                      }}
+                      icon={<LayersIcon size={12} />}
+                      className="text-[#14B8A6]"
+                    >
+                      {t.field.viewInStory}
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
           </Card>
         </div>
 
-        {/* B. RIGHT — DISPATCH STREAM (~50% - 6 of 12 cols) */}
+        {/* RIGHT — DISPATCH STREAM (6 cols) */}
         <div className="lg:col-span-6 space-y-4">
           <Card
-            variant="light"
-            title="Chronological Field Dispatches"
-            subtitle={`${filteredDispatches.length} updates logged from active bureaus`}
+            title={t.field.dispatchesTitle}
+            subtitle={`${filteredDispatches.length} ${t.field.dispatchCount}`}
             actions={
-              <div className="flex items-center gap-1.5 text-xs">
-                <FilterIcon size={12} className="text-[#167D78]" />
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                <FilterIcon size={12} className="text-[#14B8A6]" />
                 <button
                   onClick={() => setFilterLocation('ALL')}
                   className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
                     filterLocation === 'ALL'
-                      ? 'bg-[#101820] text-white font-semibold'
-                      : 'text-[#78838D] hover:bg-[#F3F0E8]'
+                      ? 'bg-[#14B8A6] text-[#090E17] font-semibold'
+                      : 'text-[#94A3B8] hover:bg-[#161F30]'
                   }`}
                 >
-                  ALL
+                  {t.field.filterAll}
                 </button>
-                {INDIAN_FIELD_MARKERS.map((m) => (
+                {SIMULATED_FIELD_UNITS.map((m) => (
                   <button
                     key={m.id}
                     onClick={() => setFilterLocation(m.id)}
                     className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer ${
                       filterLocation === m.id
-                        ? 'bg-[#E6A23C] text-[#101820] font-bold'
-                        : 'text-[#78838D] hover:bg-[#F3F0E8]'
+                        ? 'bg-[#F59E0B] text-[#090E17] font-bold'
+                        : 'text-[#94A3B8] hover:bg-[#161F30]'
                     }`}
                   >
                     {m.name.split(' ')[0]}
@@ -342,83 +507,102 @@ export const FieldConnectView: React.FC<ModuleViewProps> = () => {
               </div>
             }
           >
-            <div className="h-[490px] overflow-y-auto space-y-3 pr-1 text-xs">
+            <div className="h-[510px] overflow-y-auto space-y-3 pr-1 text-xs">
               {filteredDispatches.map((dispatch) => {
                 const isVoicePlaying = playingAudioId === dispatch.id;
 
                 return (
                   <div
                     key={dispatch.id}
-                    className="p-3.5 rounded-xl bg-white border border-[#E2DDD3] space-y-2.5 hover:border-[#167D78]/40 transition-colors shadow-2xs"
+                    className={`p-3.5 rounded-xl border space-y-2.5 transition-colors ${
+                      dispatch.status === 'critical'
+                        ? 'bg-[#DC2626]/10 border-[#DC2626]/45'
+                        : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
+                    }`}
                   >
-                    {/* Header */}
-                    <div className="flex items-center justify-between pb-1.5 border-b border-[#E2DDD3]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-serif font-bold text-sm text-[#101820]">
+                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#222E42]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-sm text-[#F8FAFC]">
                           {dispatch.reporterName}
                         </span>
-                        <span className="text-[#78838D] text-[11px]">
-                          • {dispatch.location}
-                        </span>
+                        <span className="text-[#94A3B8] text-[11px]">• {dispatch.location}</span>
                       </div>
-                      <span className="font-mono text-[#78838D] text-[11px]">
+                      <span className="font-mono text-[#64748B] text-[11px] shrink-0">
                         {dispatch.timestamp}
                       </span>
                     </div>
 
-                    {/* Associated Story Tag */}
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-mono text-[#167D78] bg-[#167D78]/10 px-2 py-0.5 rounded font-semibold border border-[#167D78]/20">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="teal" size="sm">
                         {dispatch.storyTag}
-                      </span>
+                      </Badge>
+                      {dispatch.status === 'critical' && (
+                        <Badge variant="alert" size="sm">
+                          {t.field.urgentFieldAlert}
+                        </Badge>
+                      )}
                     </div>
 
-                    {/* Dispatch Text Update */}
-                    <p className="text-[#101820] leading-relaxed text-xs">
+                    <p className="text-[#E2E8F0] leading-relaxed text-[13px] select-text">
                       {dispatch.textUpdate}
                     </p>
 
-                    {/* Audio Voice Note Player if present */}
                     {dispatch.audioDuration && (
-                      <div className="flex items-center gap-2 p-2 rounded-lg bg-[#F9F7F3] border border-[#E2DDD3]">
+                      <div className="flex items-center gap-2 p-2 rounded-lg bg-[#101724] border border-[#222E42]">
                         <button
-                          onClick={() => setPlayingAudioId(isVoicePlaying ? null : dispatch.id)}
-                          className="p-1 rounded-full bg-[#E6A23C] text-[#101820] hover:bg-[#167D78] hover:text-white transition-colors cursor-pointer"
+                          onClick={() =>
+                            handleToggleVoicePreview(dispatch.id, dispatch.textUpdate)
+                          }
+                          className="p-1.5 rounded-full bg-[#14B8A6] text-[#090E17] hover:bg-[#2DD4BF] transition-colors cursor-pointer"
+                          title={t.field.fieldVoiceNote}
                         >
                           {isVoicePlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
                         </button>
-                        <span className="text-xs text-[#101820] font-medium">Field Voice Note</span>
-                        <span className="font-mono text-[11px] text-[#78838D] ml-auto">
+                        <span className="text-xs text-[#F8FAFC] font-medium">
+                          {t.field.fieldVoiceNote}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#94A3B8] ml-auto">
                           {dispatch.audioDuration}
                         </span>
                       </div>
                     )}
 
-                    {/* Routing Actions */}
-                    <div className="flex items-center justify-between pt-2 border-t border-[#E2DDD3]">
-                      <span className="text-[10px] text-[#78838D] font-medium">Newsroom Routing:</span>
+                    {/* Cross-Module Routing Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#222E42]">
                       <div className="flex items-center gap-2">
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => pushDispatchToLive(dispatch)}
+                          onClick={() => pushDispatchToLive(dispatch, true)}
                           icon={<RadioIcon size={12} />}
-                          className="text-[#167D78] hover:bg-[#167D78]/10 text-xs font-semibold"
-                          title="Inject into Live Intelligence Event Stream"
+                          className="text-[#14B8A6]"
                         >
-                          Push to Live
+                          {t.field.pushToLive}
                         </Button>
-                        <Button
-                          variant="saffron"
-                          size="sm"
-                          onClick={() => sendDispatchToDisplayStudio(dispatch)}
-                          icon={<TvIcon size={12} />}
-                          className="text-xs font-semibold"
-                          title="Prepare Lower-Third Graphic"
-                        >
-                          Send to Display
-                        </Button>
+
+                        {dispatch.storyId && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setActiveStoryId(dispatch.storyId!);
+                              setActiveModuleId('story-context');
+                            }}
+                            icon={<LayersIcon size={12} />}
+                          >
+                            {t.field.viewInStory}
+                          </Button>
+                        )}
                       </div>
+
+                      <Button
+                        variant="saffron"
+                        size="sm"
+                        onClick={() => sendDispatchToDisplayStudio(dispatch, undefined, true)}
+                        icon={<TvIcon size={12} />}
+                      >
+                        {t.field.sendToDisplay}
+                      </Button>
                     </div>
                   </div>
                 );

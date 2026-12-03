@@ -32,37 +32,38 @@ export const Button: React.FC<ButtonProps> = ({
   isLoading = false,
   disabled,
   className = '',
+  type = 'button',
   ...props
 }) => {
   const sizeClasses = {
     sm: 'text-xs px-2.5 py-1.5 gap-1.5 rounded-lg font-medium',
     md: 'text-xs px-3.5 py-2 gap-2 rounded-lg font-medium',
-    lg: 'text-sm px-4 py-2.5 gap-2.5 rounded-lg font-medium',
+    lg: 'text-sm px-4 py-2.5 gap-2 rounded-lg font-medium',
   }[size];
 
   const variantClasses: Record<ButtonVariant, string> = {
     primary:
-      'bg-[#167D78] text-[#FFFFFF] font-semibold hover:bg-[#12635F] active:scale-[0.99] transition-colors shadow-xs',
+      'bg-[#14B8A6] text-[#090E17] font-semibold hover:bg-[#0D9488] hover:text-white active:scale-[0.99] transition-colors shadow-xs',
     teal:
-      'bg-[#167D78] text-[#FFFFFF] font-semibold hover:bg-[#12635F] active:scale-[0.99] transition-colors shadow-xs',
+      'bg-[#14B8A6] text-[#090E17] font-semibold hover:bg-[#0D9488] hover:text-white active:scale-[0.99] transition-colors shadow-xs',
     cyan:
-      'bg-[#167D78] text-[#FFFFFF] font-semibold hover:bg-[#12635F] active:scale-[0.99] transition-colors shadow-xs',
+      'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40 font-semibold hover:bg-[#22D3EE]/25 active:scale-[0.99] transition-colors',
     saffron:
-      'bg-[#E6A23C] text-[#101820] font-semibold hover:bg-[#D49129] active:scale-[0.99] transition-colors shadow-xs',
+      'bg-[#F59E0B] text-[#090E17] font-semibold hover:bg-[#D97706] hover:text-white active:scale-[0.99] transition-colors shadow-xs',
     secondary:
-      'bg-[#FFFFFF] text-[#101820] border border-[#D9D4C7] hover:bg-[#F3EFE6] hover:border-[#BFB6A4] active:scale-[0.99] transition-colors shadow-2xs',
+      'bg-[#161F30] text-[#F8FAFC] border border-[#222E42] hover:bg-[#1E2A40] hover:border-[#32435E] active:scale-[0.99] transition-colors',
     dark:
-      'bg-[#101820] text-[#F3F0E8] border border-[#23313E] hover:bg-[#17222B] hover:border-[#35485B] active:scale-[0.99] transition-colors',
+      'bg-[#0B111C] text-[#F8FAFC] border border-[#222E42] hover:bg-[#161F30] hover:border-[#32435E] active:scale-[0.99] transition-colors',
     alert:
-      'bg-[#C9423A] text-white font-medium hover:bg-[#AF342C] active:scale-[0.99] transition-colors',
+      'bg-[#DC2626] text-white font-semibold hover:bg-[#B91C1C] active:scale-[0.99] transition-colors shadow-xs',
     warning:
-      'bg-[#E6A23C] text-[#101820] font-semibold hover:bg-[#D49129] active:scale-[0.99] transition-colors',
+      'bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40 font-semibold hover:bg-[#F59E0B]/25 active:scale-[0.99] transition-colors',
     approved:
-      'bg-[#167D78] text-white font-medium hover:bg-[#12635F] active:scale-[0.99] transition-colors',
+      'bg-[#10B981] text-[#090E17] font-semibold hover:bg-[#059669] hover:text-white active:scale-[0.99] transition-colors shadow-xs',
     ghost:
-      'bg-transparent text-[#65717D] hover:text-[#101820] hover:bg-[#EAE5D9]/60 active:scale-[0.99] transition-colors',
+      'bg-transparent text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#161F30] active:scale-[0.99] transition-colors',
     outline:
-      'bg-transparent text-[#167D78] border border-[#167D78] hover:bg-[#167D78]/10 active:scale-[0.99] transition-colors',
+      'bg-transparent text-[#14B8A6] border border-[#14B8A6]/50 hover:bg-[#14B8A6]/15 active:scale-[0.99] transition-colors',
   };
 
   const disabledClasses =
@@ -72,8 +73,9 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <button
+      type={type}
       disabled={disabled || isLoading}
-      className={`inline-flex items-center justify-center select-none font-sans ${sizeClasses} ${variantClasses[variant]} ${disabledClasses} ${className}`}
+      className={`inline-flex items-center justify-center select-none font-sans whitespace-nowrap ${sizeClasses} ${variantClasses[variant]} ${disabledClasses} ${className}`}
       {...props}
     >
       {isLoading ? (

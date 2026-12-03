@@ -1,9 +1,13 @@
 /**
  * BroadcastIQ - Audio Ingestion & Playback Engine
- * Handles Web Audio API visualization, Speech Synthesis playback, custom file audio, and microphone ingestion.
+ * Handles Web Audio API visualization, language-aware Speech Synthesis playback,
+ * custom audio file playback/time sync, and echo-free microphone capture.
  */
 
+import type { BroadcastAsrLanguage } from '../i18n/types.ts';
+
 export interface SpeechRecognitionEvent extends Event {
+  resultIndex: number;
   results: SpeechRecognitionResultList;
 }
 
@@ -14,9 +18,11 @@ export interface SpeechRecognitionErrorEvent extends Event {
 export class BroadcastAudioEngine {
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private micAnalyser: AnalyserNode | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private audioElement: HTMLAudioElement | null = null;
+  private audioObjectUrl: string | null = null;
   private audioSourceNode: MediaElementAudioSourceNode | null = null;
   private oscillatorNode: OscillatorNode | null = null;
   private gainNode: GainNode | null = null;
@@ -24,6 +30,7 @@ export class BroadcastAudioEngine {
   public isMuted = false;
   public volume = 0.8;
   public speechSynthEnabled = true;
+  private playbackRate = 1;
 
   private getAudioContext(): AudioContext {
     if (!this.audioCtx) {
@@ -31,6 +38,8 @@ export class BroadcastAudioEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.audioCtx = new AudioCtxClass();
+
+      // Main playback analyser routed to speakers
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.8;
@@ -39,6 +48,11 @@ export class BroadcastAudioEngine {
       this.gainNode.gain.value = this.isMuted ? 0 : this.volume * 0.15;
       this.analyser.connect(this.gainNode);
       this.gainNode.connect(this.audioCtx.destination);
+
+      // Isolated mic analyser NOT connected to destination (prevents speaker echo/feedback)
+      this.micAnalyser = this.audioCtx.createAnalyser();
+      this.micAnalyser.fftSize = 128;
+      this.micAnalyser.smoothingTimeConstant = 0.8;
     }
 
     if (this.audioCtx.state === 'suspended') {
@@ -53,14 +67,15 @@ export class BroadcastAudioEngine {
     return this.analyser!;
   }
 
-  public getFrequencyData(array: Uint8Array<ArrayBuffer>): void {
-    if (this.analyser) {
-      this.analyser.getByteFrequencyData(array);
+  public getFrequencyData(array: Uint8Array<ArrayBuffer>, useMic = false): void {
+    const target = useMic ? this.micAnalyser : this.analyser;
+    if (target) {
+      target.getByteFrequencyData(array);
     }
   }
 
   /**
-   * Play synthetic broadcast room tone / subtle carrier when playing demo
+   * Subtle studio carrier hum when playing demo audio
    */
   public startAmbientTone(): void {
     try {
@@ -71,8 +86,8 @@ export class BroadcastAudioEngine {
       const oscGain = ctx.createGain();
 
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(110, ctx.currentTime); // low broadcast hum
-      oscGain.gain.setValueAtTime(this.isMuted ? 0 : 0.02, ctx.currentTime);
+      osc.frequency.setValueAtTime(110, ctx.currentTime);
+      oscGain.gain.setValueAtTime(this.isMuted ? 0 : 0.015, ctx.currentTime);
 
       osc.connect(oscGain);
       if (this.analyser) {
@@ -82,7 +97,7 @@ export class BroadcastAudioEngine {
       osc.start();
       this.oscillatorNode = osc;
     } catch {
-      // AudioContext could be blocked by browser autoplay policy before user interaction
+      // Browser autoplay policy may block AudioContext prior to interaction
     }
   }
 
@@ -99,11 +114,12 @@ export class BroadcastAudioEngine {
   }
 
   /**
-   * Speak a transcript segment using Web Speech Synthesis
+   * Language-aware Web Speech Synthesis readback for demo bulletins
    */
   public speakSegment(
     text: string,
     speakerRole: 'anchor' | 'reporter' | 'guest',
+    language: BroadcastAsrLanguage = 'en-IN',
     onEnd?: () => void
   ): void {
     if (!this.speechSynthEnabled || this.isMuted || !('speechSynthesis' in window)) {
@@ -113,17 +129,25 @@ export class BroadcastAudioEngine {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = language;
       utterance.volume = this.volume;
 
-      // Adjust pitch/rate depending on speaker role
+      // Attempt to match a voice supporting the requested language code
+      const voices = window.speechSynthesis.getVoices();
+      const langPrefix = language.split('-')[0].toLowerCase();
+      const exactVoice = voices.find((v) => v.lang.toLowerCase() === language.toLowerCase());
+      const prefixVoice = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      if (exactVoice) utterance.voice = exactVoice;
+      else if (prefixVoice) utterance.voice = prefixVoice;
+
       if (speakerRole === 'anchor') {
-        utterance.rate = 1.05;
+        utterance.rate = 1.02;
         utterance.pitch = 1.0;
       } else if (speakerRole === 'reporter') {
-        utterance.rate = 1.1;
-        utterance.pitch = 1.05;
+        utterance.rate = 1.06;
+        utterance.pitch = 1.04;
       } else {
-        utterance.rate = 0.98;
+        utterance.rate = 0.96;
         utterance.pitch = 0.95;
       }
 
@@ -155,8 +179,10 @@ export class BroadcastAudioEngine {
       this.stopCustomAudio();
 
       const url = URL.createObjectURL(file);
+      this.audioObjectUrl = url;
       const audio = new Audio(url);
       audio.crossOrigin = 'anonymous';
+      audio.playbackRate = this.playbackRate;
       this.audioElement = audio;
 
       audio.onloadedmetadata = () => {
@@ -166,9 +192,9 @@ export class BroadcastAudioEngine {
           if (this.analyser) {
             this.audioSourceNode.connect(this.analyser);
           }
-          resolve(audio.duration || 120);
+          resolve(Number.isFinite(audio.duration) ? audio.duration : 120);
         } catch {
-          resolve(audio.duration || 120);
+          resolve(Number.isFinite(audio.duration) ? audio.duration : 120);
         }
       };
 
@@ -194,8 +220,20 @@ export class BroadcastAudioEngine {
 
   public seekCustomAudio(seconds: number): void {
     if (this.audioElement) {
-      this.audioElement.currentTime = seconds;
+      this.audioElement.currentTime = Math.max(0, seconds);
     }
+  }
+
+  public setCustomAudioPlaybackRate(rate: number): void {
+    this.playbackRate = rate;
+    if (this.audioElement) {
+      this.audioElement.playbackRate = rate;
+    }
+  }
+
+  public getCustomAudioCurrentTime(): number | null {
+    if (!this.audioElement) return null;
+    return Math.floor(this.audioElement.currentTime);
   }
 
   public stopCustomAudio(): void {
@@ -203,6 +241,10 @@ export class BroadcastAudioEngine {
       this.audioElement.pause();
       this.audioElement.src = '';
       this.audioElement = null;
+    }
+    if (this.audioObjectUrl) {
+      URL.revokeObjectURL(this.audioObjectUrl);
+      this.audioObjectUrl = null;
     }
     if (this.audioSourceNode) {
       try {
@@ -215,7 +257,7 @@ export class BroadcastAudioEngine {
   }
 
   /**
-   * Microphone Capture for MIC-01
+   * Echo-free Microphone Capture for Live ASR
    */
   public async startMicrophone(): Promise<MediaStream> {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -223,8 +265,8 @@ export class BroadcastAudioEngine {
 
     const ctx = this.getAudioContext();
     this.micSource = ctx.createMediaStreamSource(stream);
-    if (this.analyser) {
-      this.micSource.connect(this.analyser);
+    if (this.micAnalyser) {
+      this.micSource.connect(this.micAnalyser);
     }
 
     return stream;
@@ -285,5 +327,4 @@ export class BroadcastAudioEngine {
   }
 }
 
-// Global shared singleton for the application
 export const broadcastAudioEngine = new BroadcastAudioEngine();

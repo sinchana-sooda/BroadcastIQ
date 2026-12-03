@@ -37,31 +37,31 @@ export const Badge: React.FC<BadgeProps> = ({
     size === 'sm' ? 'text-[11px] px-2 py-0.5' : 'text-xs px-2.5 py-0.5';
 
   const variantClasses: Record<BadgeVariant, string> = {
-    brand: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
-    teal: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
-    cyan: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
-    saffron: 'bg-[#E6A23C]/15 text-[#96630E] border border-[#E6A23C]/40 font-semibold',
-    accent: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
-    alert: 'bg-[#C9423A]/15 text-[#C9423A] border border-[#C9423A]/30 font-semibold',
-    critical: 'bg-[#C9423A]/15 text-[#C9423A] border border-[#C9423A]/30 font-semibold',
-    warning: 'bg-[#E6A23C]/15 text-[#96630E] border border-[#E6A23C]/40 font-medium',
-    approved: 'bg-[#167D78]/15 text-[#167D78] border border-[#167D78]/30 font-medium',
-    neutral: 'bg-[#EAE5D9] text-[#65717D] border border-[#D9D4C7]',
-    dark: 'bg-[#17222B] text-[#F3F0E8] border border-[#23313E]',
-    outline: 'bg-transparent text-[#65717D] border border-[#D9D4C7]',
-    ghost: 'bg-[#F9F7F1] text-[#65717D]',
+    brand: 'bg-[#14B8A6]/15 text-[#2DD4BF] border border-[#14B8A6]/35 font-medium',
+    teal: 'bg-[#14B8A6]/15 text-[#2DD4BF] border border-[#14B8A6]/35 font-medium',
+    cyan: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/35 font-medium',
+    saffron: 'bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/35 font-semibold',
+    accent: 'bg-[#14B8A6]/15 text-[#2DD4BF] border border-[#14B8A6]/35 font-medium',
+    alert: 'bg-[#DC2626]/20 text-[#FCA5A5] border border-[#DC2626]/50 font-semibold',
+    critical: 'bg-[#DC2626]/20 text-[#FCA5A5] border border-[#DC2626]/50 font-semibold',
+    warning: 'bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/35 font-medium',
+    approved: 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/35 font-medium',
+    neutral: 'bg-[#161F30] text-[#94A3B8] border border-[#222E42]',
+    dark: 'bg-[#0B111C] text-[#E2E8F0] border border-[#222E42]',
+    outline: 'bg-transparent text-[#94A3B8] border border-[#32435E]',
+    ghost: 'bg-[#161F30]/60 text-[#94A3B8]',
   };
 
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1.5 font-sans rounded-full select-none ${sizeClasses} ${variantClasses[variant]} ${className}`}
+      className={`inline-flex items-center gap-1.5 font-sans rounded-full select-none whitespace-nowrap ${sizeClasses} ${variantClasses[variant]} ${className}`}
     >
       {statusDot && (
         <StatusDot
           status={statusDot}
           size="sm"
-          pulse={statusDot === 'alert' || statusDot === 'active'}
+          pulse={statusDot === 'alert' || statusDot === 'critical' || statusDot === 'active'}
         />
       )}
       {children}

@@ -1,14 +1,18 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { ConnectionStatus } from '../../types/system.ts';
 import type { ModuleId } from '../../types/modules.ts';
 import { useBroadcastStore, type GraphicAsset } from '../../services/broadcastStore.tsx';
 import { broadcastAudioEngine } from '../../services/audioEngine.ts';
-import { DEMO_FEEDS, type DemoSegment, type DemoFeedPreset } from '../../data/demoFeeds.ts';
+import { DEMO_FEEDS, STORY_CONTEXT_RECORDS, type DemoSegment } from '../../data/demoFeeds.ts';
+import { useI18n } from '../../i18n/I18nContext.tsx';
+import { BROADCAST_ASR_LANGUAGES, type BroadcastAsrLanguage } from '../../i18n/types.ts';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
 import { Input } from '../common/Input.tsx';
 import { StatusDot } from '../common/StatusDot.tsx';
+import { ConfirmDialog } from '../common/ConfirmDialog.tsx';
+import { BroadcastGraphicPreview } from '../common/BroadcastGraphicPreview.tsx';
 import {
   RadioIcon,
   PlayIcon,
@@ -26,7 +30,6 @@ import {
   MicIcon,
   MicOffIcon,
   CopyIcon,
-  CheckCircle2Icon,
   ExternalLinkIcon,
   RotateCcwIcon,
   XIcon,
@@ -47,117 +50,69 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
   onSelectModule,
 }) => {
   const {
-    liveEvents,
-    addLiveEvent,
-    isDemoAudioLoaded,
+    currentFeed,
     activePresetId,
-    setActivePresetId,
-    loadDemoAudioAndTranscript,
-    resetDemoAudio,
+    isDemoAudioLoaded,
+    isPlaying,
+    isMuted,
+    volume,
+    playbackTime,
+    feedDuration,
+    playbackSpeed,
+    isSpeechSynthEnabled,
+    setIsSpeechSynthEnabled,
+    customAudioFileName,
+    isMicIngestActive,
+    interimSpeechText,
+    micStatusError,
+    activeTranscriptSegments,
+    currentSegment,
+    selectPresetFeed,
+    resetSession,
+    togglePlay,
+    seekTo,
+    toggleMute,
+    setVolumeLevel,
+    setPlaybackSpeedLevel,
+    ingestCustomAudioFile,
+    toggleMicrophoneStream,
+    jumpToBroadcastMoment,
+    liveEvents,
+    openStoryContextForPreset,
     fieldDispatches,
     pushDispatchToLive,
     sendDispatchToDisplayStudio,
     graphicAssets,
     approveAssetForAir,
+    takeAssetOnAir,
     requestAssetRevision,
     rejectAsset,
+    memoryRecords,
     pendingApprovalsCount,
+    showToast,
   } = useBroadcastStore();
 
-  // Active Demo Feed definition (Default: Namma Metro Phase 3)
-  const currentFeed: DemoFeedPreset = DEMO_FEEDS[activePresetId] || DEMO_FEEDS.transit;
+  const { t, asrLanguage, setAsrLanguage, isSpeechRecognitionSupported } = useI18n();
 
-  // Ingestion & Channel State
-  const [selectedChannel, setSelectedChannel] = useState<string>(currentFeed.channel);
-  const [isMicIngestActive, setIsMicIngestActive] = useState(false);
-  const [customAudioFileName, setCustomAudioFileName] = useState<string | null>(null);
   const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
-
-  // Audio Playback & Timecode State
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [volume, setVolume] = useState(0.85);
-  const [playbackTime, setPlaybackTime] = useState(0); // in seconds
-  const [customAudioDuration, setCustomAudioDuration] = useState<number | null>(null);
-  const feedDuration = customAudioDuration ?? (currentFeed.duration || 175);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [isSpeechSynthEnabled, setIsSpeechSynthEnabled] = useState(true);
-
-  // Transcript Filters & Search
+  const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
+  const [rejectConfirmId, setRejectConfirmId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEntityFilter, setSelectedEntityFilter] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [showTranslations, setShowTranslations] = useState(true);
 
-  // Tactical Map Selection
   const [selectedReporterId, setSelectedReporterId] = useState<string>('rep-rohan');
   const [mapScope, setMapScope] = useState<'bengaluru' | 'national'>('bengaluru');
-
-  // Display Studio Graphic Selection
   const [selectedGraphicIndex, setSelectedGraphicIndex] = useState<number>(0);
   const [showSafeAreas, setShowSafeAreas] = useState<boolean>(true);
-
-  // Memory Archive Search
   const [memorySearchQuery, setMemorySearchQuery] = useState('');
 
-  // UI Toast notification
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Refs
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
-  const lastSpokenSegmentIdRef = useRef<string | null>(null);
-  const dispatchSeqRef = useRef<number>(100);
+  const dispatchSeqRef = useRef<number>(300);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
-  }, []);
-
-  // Synchronized Playback Ticker
-  useEffect(() => {
-    if (!isPlaying || !isDemoAudioLoaded) return;
-
-    const intervalMs = Math.round(1000 / playbackSpeed);
-    const timer = setInterval(() => {
-      setPlaybackTime((prev) => {
-        if (prev >= feedDuration) {
-          setIsPlaying(false);
-          broadcastAudioEngine.stopAmbientTone();
-          broadcastAudioEngine.stopSpeech();
-          return feedDuration;
-        }
-        return prev + 1;
-      });
-    }, intervalMs);
-
-    return () => clearInterval(timer);
-  }, [isPlaying, isDemoAudioLoaded, feedDuration, playbackSpeed]);
-
-  // Active Segment Calculation
-  const currentSegment = useMemo(() => {
-    return currentFeed.segments.find(
-      (seg) => playbackTime >= seg.startSeconds && playbackTime <= seg.endSeconds
-    );
-  }, [currentFeed.segments, playbackTime]);
-
-  // Handle Speech Synthesis on Playback
-  useEffect(() => {
-    if (!isPlaying || !isDemoAudioLoaded || isMicIngestActive) return;
-
-    if (
-      currentSegment &&
-      currentSegment.id !== lastSpokenSegmentIdRef.current &&
-      isSpeechSynthEnabled &&
-      !isMuted
-    ) {
-      lastSpokenSegmentIdRef.current = currentSegment.id;
-      broadcastAudioEngine.speakSegment(currentSegment.text, currentSegment.speakerRole);
-    }
-  }, [isPlaying, isDemoAudioLoaded, currentSegment, isSpeechSynthEnabled, isMuted, isMicIngestActive]);
-
-  // Waveform Canvas Visualizer with Web Audio Analyser
+  // Waveform Canvas Visualizer
   useEffect(() => {
     const canvas = waveformCanvasRef.current;
     if (!canvas) return;
@@ -172,35 +127,40 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const width = canvas.width;
       const height = canvas.height;
-      const barCount = 32;
+      const barCount = 34;
       const barWidth = width / barCount - 2;
 
-      if (isDemoAudioLoaded && isPlaying) {
-        broadcastAudioEngine.getFrequencyData(freqData as unknown as Uint8Array<ArrayBuffer>);
+      if (isDemoAudioLoaded && (isPlaying || isMicIngestActive)) {
+        broadcastAudioEngine.getFrequencyData(
+          freqData as unknown as Uint8Array<ArrayBuffer>,
+          isMicIngestActive
+        );
       }
 
       for (let i = 0; i < barCount; i++) {
         const x = i * (barWidth + 2);
         let normalizedAmp = 0.08;
 
-        if (isPlaying && isDemoAudioLoaded) {
+        if (isDemoAudioLoaded && (isPlaying || isMicIngestActive)) {
           const rawFreq = freqData[i % freqData.length] || 0;
           if (rawFreq > 5) {
-            normalizedAmp = Math.min(1.0, (rawFreq / 255) * 1.5 + 0.15);
+            normalizedAmp = Math.min(1.0, (rawFreq / 255) * 1.6 + 0.14);
           } else {
-            const speechPulse = currentSegment ? 0.65 : 0.2;
+            const speechPulse = currentSegment || isMicIngestActive ? 0.65 : 0.22;
             normalizedAmp =
-              Math.abs(Math.sin(syntheticPhase + i * 0.32)) * speechPulse + 0.1;
+              Math.abs(Math.sin(syntheticPhase + i * 0.34)) * speechPulse + 0.1;
           }
         }
 
-        const barHeight = Math.max(3, normalizedAmp * height);
+        const barHeight = Math.max(4, normalizedAmp * height);
         const y = (height - barHeight) / 2;
 
-        if (isPlaying && isDemoAudioLoaded) {
-          ctx.fillStyle = '#167D78';
+        if (isMicIngestActive) {
+          ctx.fillStyle = '#EF4444';
+        } else if (isPlaying && isDemoAudioLoaded) {
+          ctx.fillStyle = '#14B8A6';
         } else {
-          ctx.fillStyle = '#23313E';
+          ctx.fillStyle = '#222E42';
         }
 
         ctx.fillRect(x, y, barWidth, barHeight);
@@ -212,7 +172,7 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
 
     render();
     return () => cancelAnimationFrame(animationFrameId);
-  }, [isPlaying, isDemoAudioLoaded, currentSegment]);
+  }, [isPlaying, isDemoAudioLoaded, isMicIngestActive, currentSegment]);
 
   // Auto-scroll transcript container
   useEffect(() => {
@@ -226,103 +186,31 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
     }
   }, [autoScroll, currentSegment]);
 
-  // Audio Playback Controls
-  const togglePlay = () => {
-    if (!isDemoAudioLoaded) {
-      loadDemoAudioAndTranscript();
-    }
+  // Close Preset modal on Escape
+  useEffect(() => {
+    if (!isPresetModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPresetModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isPresetModalOpen]);
 
-    const nextPlaying = !isPlaying;
-    setIsPlaying(nextPlaying);
-
-    if (nextPlaying) {
-      broadcastAudioEngine.startAmbientTone();
-      if (customAudioFileName) {
-        broadcastAudioEngine.playCustomAudio();
-      }
-    } else {
-      broadcastAudioEngine.stopAmbientTone();
-      broadcastAudioEngine.stopSpeech();
-      if (customAudioFileName) {
-        broadcastAudioEngine.pauseCustomAudio();
-      }
-    }
-  };
-
-  const toggleMute = () => {
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
-    broadcastAudioEngine.setMuted(nextMuted);
-  };
-
-  const seekTo = (seconds: number) => {
-    const clamped = Math.max(0, Math.min(feedDuration, seconds));
-    setPlaybackTime(clamped);
-    lastSpokenSegmentIdRef.current = null;
-    broadcastAudioEngine.stopSpeech();
-
-    if (customAudioFileName) {
-      broadcastAudioEngine.seekCustomAudio(clamped);
-    }
-  };
-
-  // Custom Audio File Ingestion
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      setCustomAudioFileName(file.name);
-      setSelectedChannel(`FILE: ${file.name}`);
-      setIsMicIngestActive(false);
-
-      const duration = await broadcastAudioEngine.loadCustomAudioFile(file);
-      setCustomAudioDuration(Math.round(duration));
-      setPlaybackTime(0);
-      loadDemoAudioAndTranscript();
-      setIsPlaying(true);
-      broadcastAudioEngine.playCustomAudio();
-
-      showToast(`Audio Ingested: ${file.name} (${Math.round(duration)}s)`);
-    } catch {
-      showToast('Could not load audio file. Supported formats: MP3, WAV, AAC');
-    }
-  };
-
-  // Preset Selection
-  const handleSelectPreset = (presetKey: string) => {
-    setActivePresetId(presetKey);
-    setCustomAudioFileName(null);
-    setCustomAudioDuration(null);
-    setIsMicIngestActive(false);
-    setPlaybackTime(0);
-    setIsPlaying(false);
-    broadcastAudioEngine.stopSpeech();
-    broadcastAudioEngine.stopAmbientTone();
-    broadcastAudioEngine.stopCustomAudio();
-    loadDemoAudioAndTranscript(presetKey);
-    setIsPresetModalOpen(false);
-
-    const preset = DEMO_FEEDS[presetKey];
-    if (preset) {
-      setSelectedChannel(preset.channel);
-      showToast(`Ingesting: ${preset.name}`);
-    }
-  };
-
-  // Formatter for SMPTE Timecode: 00:MM:SS:FF
   const formatTimecode = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
       .toString()
       .padStart(2, '0');
-    const secs = (seconds % 60).toString().padStart(2, '0');
-    const frames = ((seconds * 29.97) % 30).toFixed(0).padStart(2, '0');
+    const secs = Math.floor(seconds % 60)
+      .toString()
+      .padStart(2, '0');
+    const frames = Math.floor((seconds * 25) % 25)
+      .toString()
+      .padStart(2, '0');
     return `00:${mins}:${secs}:${frames}`;
   };
 
-  // Filtered Segments
   const filteredTranscriptSegments = useMemo(() => {
-    return currentFeed.segments.filter((seg) => {
+    return activeTranscriptSegments.filter((seg) => {
       if (
         selectedEntityFilter &&
         !seg.entities.some((e) => e.text.toLowerCase() === selectedEntityFilter.toLowerCase())
@@ -332,112 +220,128 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesText = seg.text.toLowerCase().includes(q);
+        const matchesTranslated = seg.englishTranslation?.toLowerCase().includes(q) ?? false;
         const matchesSpeaker = seg.speaker.toLowerCase().includes(q);
         const matchesKeyword = seg.keywords.some((k) => k.toLowerCase().includes(q));
-        if (!matchesText && !matchesSpeaker && !matchesKeyword) return false;
+        if (!matchesText && !matchesTranslated && !matchesSpeaker && !matchesKeyword) return false;
       }
       return true;
     });
-  }, [currentFeed.segments, selectedEntityFilter, searchQuery]);
+  }, [activeTranscriptSegments, selectedEntityFilter, searchQuery]);
 
-  // Send Segment to Display Studio as Graphic
-  const handleSendToGraphic = (seg: DemoSegment) => {
-    sendDispatchToDisplayStudio({
-      id: `disp-${seg.id}-${dispatchSeqRef.current++}`,
-      reporterId: 'rep-live',
-      reporterName: seg.speaker,
-      location: 'Bengaluru Ingest Feed',
-      timestamp: seg.timestamp,
-      storyTag: currentFeed.shortName,
-      summary: seg.text.slice(0, 52),
-      textUpdate: seg.text,
-      status: 'active',
-    });
-    showToast(`✓ Lower-Third queued in Display Studio for ${seg.speaker}`);
+  const linkedStory =
+    STORY_CONTEXT_RECORDS[currentFeed.storyId] || STORY_CONTEXT_RECORDS['story-transit'];
+
+  const handleSendSegmentToGraphic = (seg: DemoSegment) => {
+    sendDispatchToDisplayStudio(
+      {
+        id: `disp-${seg.id}-${dispatchSeqRef.current++}`,
+        reporterId: 'rep-live',
+        reporterName: seg.speaker,
+        location: currentFeed.channel.split(':')[0],
+        timestamp: seg.timestamp,
+        storyId: currentFeed.storyId,
+        storyTag: currentFeed.shortName,
+        summary: seg.text.slice(0, 65),
+        textUpdate: seg.englishTranslation || seg.text,
+        status: 'active',
+        isSimulated: true,
+      },
+      'lower-third',
+      false
+    );
   };
 
-  // Grounded Archive Citations for Broadcast Memory
-  const archiveCitations = useMemo(() => {
-    const records = [
-      {
-        id: 'rec-1',
-        timestamp: 'Yesterday 17:45:10',
-        speaker: 'Rohan Sengupta',
-        source: 'State Finance Bureau',
-        text: 'State Finance Department formally vetted the ₹15,611 Cr revised capital expenditure for Phase 3.',
-        story: 'Namma Metro Phase 3',
-      },
-      {
-        id: 'rec-2',
-        timestamp: '14 Nov 11:20:00',
-        speaker: 'Priya Swaminathan',
-        source: 'Town Hall Special',
-        text: 'Deputy CM D.K. Shivakumar announced the Silk Board flyover integration timeline at Town Hall.',
-        story: 'Outer Ring Road Transit',
-      },
-      {
-        id: 'rec-3',
-        timestamp: '09 Nov 14:15:30',
-        speaker: 'BMRCL Press Briefing',
-        source: 'Metro Bhavan',
-        text: 'Phase 3 will deploy driverless CBTC signaling with 6-coach trainsets under Make in India.',
-        story: 'Signaling Procurement',
-      },
-    ];
-
-    if (!memorySearchQuery.trim()) return records;
+  const filteredMemoryRecords = useMemo(() => {
+    if (!memorySearchQuery.trim()) return memoryRecords.slice(0, 5);
     const q = memorySearchQuery.toLowerCase();
-    return records.filter(
-      (r) =>
-        r.text.toLowerCase().includes(q) ||
-        r.speaker.toLowerCase().includes(q) ||
-        r.story.toLowerCase().includes(q)
-    );
-  }, [memorySearchQuery]);
+    return memoryRecords
+      .filter(
+        (r) =>
+          r.text.toLowerCase().includes(q) ||
+          (r.englishTranslation?.toLowerCase().includes(q) ?? false) ||
+          r.speaker.toLowerCase().includes(q) ||
+          r.transcriptRef.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [memoryRecords, memorySearchQuery]);
 
-  // Current Display Studio Graphic Preview
-  const previewAsset: GraphicAsset = graphicAssets[selectedGraphicIndex] || graphicAssets[0] || {
-    id: 'asset-default',
+  const safeGraphicIndex = Math.min(selectedGraphicIndex, Math.max(0, graphicAssets.length - 1));
+  const previewAsset: GraphicAsset = graphicAssets[safeGraphicIndex] || {
+    id: 'asset-fallback',
     type: 'lower-third',
     headline: 'PRIYA SWAMINATHAN',
-    subline: 'Chief Anchor — DD Karnataka Studio Desk',
-    storyTag: 'Namma Metro Phase 3',
+    subline: 'Senior Anchor — National News Desk',
+    storyTag: 'BroadcastIQ',
     category: 'Anchor ID',
-    status: 'APPROVED',
-    createdAt: '20:10:00',
+    status: 'DRAFT',
+    createdAt: '20:00:00',
     version: 1,
   };
 
+  const activeReporterLabel =
+    selectedReporterId === 'rep-ananya'
+      ? 'Ananya Deshmukh • Bellandur / Ecospace'
+      : selectedReporterId === 'rep-vikram'
+        ? 'Vikram Malhotra • New Delhi Parliament'
+        : selectedReporterId === 'rep-deepak'
+          ? 'Deepak Narayanan • RBI Mumbai'
+          : 'Rohan Sengupta • Vidhana Soudha';
+
   return (
-    <div className="space-y-4 max-w-[1560px] mx-auto select-none relative font-sans">
-      {/* Toast Notification Banner */}
-      {toastMessage && (
-        <div className="fixed top-14 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#101820] border border-[#167D78] text-[#F3F0E8] shadow-2xl text-xs font-medium animate-in fade-in slide-in-from-top-2">
-          <CheckCircle2Icon size={16} className="text-[#E6A23C]" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+    <div className="space-y-4 max-w-[1580px] mx-auto relative font-sans">
+      {/* Confirmation Modals */}
+      <ConfirmDialog
+        isOpen={isConfirmResetOpen}
+        title={t.app.confirmTitle}
+        description={t.app.confirmResetBody}
+        confirmLabel={t.live.resetSession}
+        cancelLabel={t.app.confirmCancel}
+        variant="warning"
+        onConfirm={() => {
+          resetSession();
+          setIsConfirmResetOpen(false);
+        }}
+        onCancel={() => setIsConfirmResetOpen(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={rejectConfirmId !== null}
+        title={t.app.confirmTitle}
+        description={t.display.confirmRejectBody}
+        confirmLabel={t.display.rejectAsset}
+        cancelLabel={t.app.confirmCancel}
+        variant="alert"
+        onConfirm={() => {
+          if (rejectConfirmId) rejectAsset(rejectConfirmId);
+          setRejectConfirmId(null);
+        }}
+        onCancel={() => setRejectConfirmId(null)}
+      />
 
       {/* Preset Feeds Modal */}
       {isPresetModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
           onClick={() => setIsPresetModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg bg-[#FFFFFF] border border-[#D9D4C7] rounded-2xl p-5 space-y-4 shadow-2xl text-[#101820]"
+            className="w-full max-w-xl bg-[#101724] border border-[#32435E] rounded-2xl p-5 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#D9D4C7] pb-3">
+            <div className="flex items-center justify-between border-b border-[#222E42] pb-3">
               <div className="flex items-center gap-2">
-                <SparklesIcon size={18} className="text-[#167D78]" />
-                <h3 className="text-sm font-semibold text-[#101820]">
-                  Select National / State Newsroom Ingest Feed
+                <SparklesIcon size={17} className="text-[#14B8A6]" />
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  {t.live.presetFeeds} ({t.app.demoDataNotice})
                 </h3>
               </div>
               <button
                 onClick={() => setIsPresetModalOpen(false)}
-                className="text-[#78838D] hover:text-[#101820] p-1 rounded cursor-pointer"
+                className="text-[#94A3B8] hover:text-[#F8FAFC] p-1 rounded cursor-pointer"
+                aria-label={t.app.close}
               >
                 <XIcon size={16} />
               </button>
@@ -445,36 +349,39 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
 
             <div className="space-y-2.5">
               {Object.values(DEMO_FEEDS).map((preset) => {
-                const isSelected = activePresetId === preset.id;
+                const isSelected =
+                  activePresetId === preset.id && !customAudioFileName && !isMicIngestActive;
                 return (
-                  <div
+                  <button
                     key={preset.id}
-                    onClick={() => handleSelectPreset(preset.id)}
-                    className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                    onClick={() => {
+                      selectPresetFeed(preset.id, true);
+                      setIsPresetModalOpen(false);
+                    }}
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-[#F3F0E8] border-[#167D78] ring-1 ring-[#167D78]'
-                        : 'bg-[#FFFFFF] border-[#D9D4C7] hover:border-[#78838D]'
+                        ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/40'
+                        : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
                     }`}
                   >
-                    <div className="flex items-center justify-between pb-1">
-                      <span className="text-sm font-semibold text-[#101820]">
-                        {preset.name}
-                      </span>
-                      <span className="font-mono text-xs text-[#167D78] font-bold">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <span className="text-sm font-semibold text-[#F8FAFC]">{preset.name}</span>
+                      <Badge variant="teal" size="sm">
+                        {preset.primaryLanguage}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[#94A3B8] line-clamp-2">{preset.description}</p>
+                    <div className="flex items-center gap-2 mt-2 pt-2 border-t border-[#222E42] text-[11px] text-[#64748B] font-mono">
+                      <span>{preset.channel.split(':')[0]}</span>
+                      <span>•</span>
+                      <span>{preset.segments.length} segments</span>
+                      <span>•</span>
+                      <span>{preset.timedEvents.length} events</span>
+                      <span className="ml-auto text-[#14B8A6]">
                         {Math.floor(preset.duration / 60)}m {preset.duration % 60}s
                       </span>
                     </div>
-                    <p className="text-xs text-[#65717D] line-clamp-2">
-                      {preset.description}
-                    </p>
-                    <div className="flex items-center gap-2 mt-2 pt-2 border-t border-[#D9D4C7] text-[11px] text-[#78838D] font-mono">
-                      <span>Channel: {preset.channel.split(':')[0]}</span>
-                      <span>•</span>
-                      <span>{preset.segments.length} Diarized Segments</span>
-                      <span>•</span>
-                      <span>{preset.timedEvents.length} Timed Events</span>
-                    </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -482,97 +389,97 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
         </div>
       )}
 
-      {/* Top Editorial Desk Masthead & Control Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-3 bg-[#FFFFFF] border border-[#D9D4C7] rounded-xl shadow-2xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded bg-[#101820] flex items-center justify-center text-[#F3F0E8] font-bold text-xs">
-              <span className="text-[#E6A23C]">B</span>IQ
-            </div>
-            <div>
-              <span className="text-sm font-bold tracking-tight text-[#101820]">
-                National Broadcast Command Desk
-              </span>
-              <span className="text-[11px] text-[#78838D] ml-2 hidden sm:inline">
-                Doordarshan & Indian Newsroom Architecture
-              </span>
-            </div>
-          </div>
-
-          <div className="h-4 w-px bg-[#D9D4C7] hidden md:block" />
-
-          {/* Ingest Selector */}
+      {/* =========================================================================
+          TOP CONTROL DECK MASTHEAD & GLOBAL INGEST ACTIONS
+         ========================================================================= */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-4 py-3 bg-[#101724] border border-[#222E42] rounded-xl shadow-md">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Feed Selector */}
           <select
-            value={selectedChannel}
-            onChange={(e) => {
-              const val = e.target.value;
-              setSelectedChannel(val);
-              if (val.startsWith('DD-SDI-01')) handleSelectPreset('transit');
-              else if (val.startsWith('DD-SDI-02')) handleSelectPreset('parliament');
-              else if (val.startsWith('DD-SRT-03')) handleSelectPreset('weather');
-            }}
-            className="bg-[#F3F0E8] text-xs text-[#101820] font-medium border border-[#D9D4C7] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#167D78] cursor-pointer"
+            aria-label={t.live.presetFeeds}
+            value={activePresetId}
+            onChange={(e) => selectPresetFeed(e.target.value, false)}
+            className="bg-[#0B111C] text-xs text-[#F8FAFC] font-medium border border-[#222E42] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#14B8A6] cursor-pointer max-w-xs sm:max-w-sm"
           >
-            <option value="DD-SDI-01: Karnataka Desk (1080i50)">
-              DD-SDI-01: Bengaluru Bureau (Metro Phase 3 Clearance)
-            </option>
-            <option value="DD-SDI-02: Sansad & Economy Feed (1080i50)">
-              DD-SDI-02: Sansad & RBI Desk (Data Bill & Repo Rate)
-            </option>
-            <option value="DD-SRT-03: State Disaster Management Ingest">
-              DD-SRT-03: Karnataka IMD Weather Alert (Yellow Alert)
-            </option>
-            {customAudioFileName && (
-              <option value={`FILE: ${customAudioFileName}`}>
-                FILE: {customAudioFileName}
+            {Object.values(DEMO_FEEDS).map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.channel} — {preset.shortName} ({preset.primaryLanguage})
               </option>
-            )}
+            ))}
           </select>
 
-          {/* Broadcast Status Badges */}
-          {isDemoAudioLoaded ? (
+          {/* Honest Status Badges */}
+          {isMicIngestActive ? (
+            <Badge variant="alert" size="sm">
+              <StatusDot status="alert" size="sm" pulse />
+              LIVE MIC ({asrLanguage})
+            </Badge>
+          ) : customAudioFileName ? (
+            <Badge variant="cyan" size="sm">
+              <StatusDot status="cyan" size="sm" pulse={isPlaying} />
+              FILE: {customAudioFileName.slice(0, 20)}
+            </Badge>
+          ) : isDemoAudioLoaded ? (
             <Badge variant="saffron" size="sm">
               <StatusDot status="warning" size="sm" pulse={isPlaying} />
-              ACTIVE BROADCAST FEED
+              {t.live.demoFeedBadge}
             </Badge>
           ) : (
             <Badge variant="neutral" size="sm">
               <StatusDot status="disconnected" size="sm" pulse={false} />
-              FEED STANDBY
+              {t.live.standby}
             </Badge>
           )}
 
-          <Badge
-            variant={connectionStatus === 'connected' ? 'teal' : 'neutral'}
-            size="sm"
-            title="FastAPI Newsroom Engine"
-          >
-            <StatusDot
-              status={connectionStatus === 'connected' ? 'approved' : 'disconnected'}
-              size="sm"
-            />
-            FASTAPI: {connectionStatus === 'connected' ? 'ONLINE' : 'STANDBY'}
-          </Badge>
+          {/* ASR Language Selector */}
+          <div className="flex items-center gap-1.5 bg-[#0B111C] border border-[#222E42] rounded-lg px-2 py-1 text-xs">
+            <span className="text-[10px] font-mono text-[#64748B] uppercase">ASR:</span>
+            <select
+              aria-label={t.live.asrLangTitle}
+              value={asrLanguage}
+              onChange={(e) => setAsrLanguage(e.target.value as BroadcastAsrLanguage)}
+              className="bg-transparent text-xs text-[#14B8A6] font-semibold outline-none cursor-pointer"
+            >
+              {BROADCAST_ASR_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} className="bg-[#101724] text-[#F8FAFC]">
+                  {l.nativeLabel}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
-        {/* Global Newsroom Action Buttons */}
+        {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="saffron"
+            variant="primary"
             size="sm"
             onClick={() => setIsPresetModalOpen(true)}
             icon={<SparklesIcon size={13} />}
           >
-            Switch Story Preset
+            {t.live.switchPreset}
           </Button>
 
-          <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#FFFFFF] text-[#101820] border border-[#D9D4C7] hover:bg-[#F3EFE6] transition-colors shadow-2xs font-medium">
-            <UploadIcon size={13} className="text-[#167D78]" />
-            <span>Upload Audio</span>
+          <Button
+            variant={isMicIngestActive ? 'alert' : 'secondary'}
+            size="sm"
+            onClick={() => void toggleMicrophoneStream()}
+            icon={isMicIngestActive ? <MicOffIcon size={13} /> : <MicIcon size={13} />}
+          >
+            {isMicIngestActive ? t.live.stopMic : t.live.liveMicIngest}
+          </Button>
+
+          <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#161F30] text-[#F8FAFC] border border-[#222E42] hover:bg-[#1E2A40] hover:border-[#32435E] transition-colors font-medium">
+            <UploadIcon size={13} className="text-[#14B8A6]" />
+            <span>{t.live.uploadAudio}</span>
             <input
               type="file"
               accept="audio/*"
-              onChange={handleFileUpload}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void ingestCustomAudioFile(file);
+                e.target.value = '';
+              }}
               className="hidden"
             />
           </label>
@@ -580,205 +487,266 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
           <Button
             variant="ghost"
             size="sm"
+            onClick={() => setIsConfirmResetOpen(true)}
+            icon={<RotateCcwIcon size={12} />}
+            title={t.live.resetSession}
+          >
+            {t.live.resetSession}
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={onRefreshConnection}
             isLoading={isCheckingStatus}
             icon={<RefreshCwIcon size={12} />}
-            title="Test Backend Connection"
+            title={t.app.probeApi}
           >
-            Probe API
+            {connectionStatus === 'connected' ? t.app.apiLive : t.app.probeApi}
           </Button>
         </div>
       </div>
 
-      {/* ROW 1: PRIMARY FOCUS
-          Zone A: LIVE BROADCAST INTELLIGENCE (8 COLS) + Zone B: STORY CONTEXT (4 COLS) */}
+      {/* =========================================================================
+          ROW 1: ZONE A (LIVE INTELLIGENCE - 8 COLS) + ZONE B (STORY CONTEXT - 4 COLS)
+         ========================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* =========================================================================
-            ZONE A: LIVE BROADCAST INTELLIGENCE MONITOR & TRANSCRIPT (8 of 12 cols)
-           ========================================================================= */}
+        {/* ZONE A: LIVE BROADCAST INTELLIGENCE */}
         <div className="lg:col-span-8 space-y-4">
-          <div className="rounded-xl overflow-hidden border border-[#23313E] bg-[#101820] text-[#F3F0E8] shadow-md">
-            {/* Monitor Header Strip */}
-            <div className="px-4 py-2.5 bg-[#17222B] border-b border-[#23313E] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <RadioIcon size={16} className="text-[#C9423A]" />
-                <span className="font-semibold text-xs text-[#F3F0E8] tracking-tight">
-                  LIVE INTELLIGENCE MONITOR
-                </span>
-                <span className="text-[#78838D] text-xs">•</span>
-                <span className="text-xs text-[#E6A23C] font-mono font-medium truncate max-w-xs">
-                  {currentFeed.name}
+          <Card
+            accentBorder={isPlaying || isMicIngestActive}
+            title={
+              <div className="flex items-center gap-2 min-w-0">
+                <RadioIcon
+                  size={16}
+                  className={isPlaying || isMicIngestActive ? 'text-[#EF4444]' : 'text-[#14B8A6]'}
+                />
+                <span className="text-sm font-semibold text-[#F8FAFC] truncate">
+                  {t.live.title}
                 </span>
               </div>
-
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-xs text-[#E6A23C] px-2 py-0.5 rounded bg-[#101820] border border-[#23313E]">
-                  {formatTimecode(playbackTime)}
-                </span>
-                <button
-                  onClick={() => onSelectModule('realtime-intelligence')}
-                  className="flex items-center gap-1 text-[11px] font-mono text-[#8E98A0] hover:text-[#F3F0E8] cursor-pointer"
-                  title="Expand to Full-Screen Live Intelligence"
-                >
-                  <span>Focus Module</span>
-                  <ExternalLinkIcon size={11} />
-                </button>
-              </div>
-            </div>
-
-            {/* Monitor Screen Frame */}
-            <div className="p-4 space-y-3">
-              <div className="relative aspect-video w-full bg-[#0B0F14] border border-[#23313E] rounded-lg overflow-hidden flex flex-col justify-between p-3.5">
-                {/* On-air bug & Telemetry */}
-                <div className="flex items-center justify-between text-[11px] font-mono">
-                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/70 border border-[#23313E] text-[#F3F0E8]">
+            }
+            badge={
+              <span className="font-mono text-xs text-[#22D3EE] px-2 py-0.5 rounded bg-[#0B111C] border border-[#222E42] flex items-center gap-1.5">
+                <ClockIcon size={11} className="text-[#14B8A6]" />
+                {formatTimecode(playbackTime)}
+              </span>
+            }
+            actions={
+              <button
+                onClick={() => onSelectModule('realtime-intelligence')}
+                className="flex items-center gap-1 text-xs font-medium text-[#14B8A6] hover:text-[#2DD4BF] cursor-pointer"
+              >
+                <span>{t.live.focusModule}</span>
+                <ExternalLinkIcon size={12} />
+              </button>
+            }
+          >
+            <div className="space-y-3.5">
+              {/* Program Monitor Frame */}
+              <div className="relative w-full bg-[#070B12] border border-[#222E42] rounded-xl overflow-hidden flex flex-col justify-between p-3.5 gap-3">
+                {/* Top Monitor Status Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <div className="flex items-center gap-2">
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isPlaying ? 'bg-[#C9423A] animate-pulse' : 'bg-[#78838D]'
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-bold border ${
+                        isPlaying || isMicIngestActive
+                          ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                          : 'bg-[#101724] border-[#222E42] text-[#94A3B8]'
                       }`}
-                    />
-                    <span className="font-semibold">{isPlaying ? 'ON AIR' : 'STANDBY'}</span>
-                  </div>
-                  <div className="flex items-center gap-2 px-2.5 py-0.5 rounded bg-black/70 text-[#94A3B8]">
-                    <span>DD-KARNATAKA SDI-01</span>
-                    <span>•</span>
-                    <span className="text-[#E6A23C]">
-                      LATENCY: {isPlaying ? '14ms' : '0ms'}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isPlaying || isMicIngestActive ? 'bg-white animate-pulse' : 'bg-[#64748B]'
+                        }`}
+                      />
+                      {isPlaying || isMicIngestActive ? t.live.onAir : t.live.standby}
                     </span>
+                    <span className="text-[#E2E8F0] font-sans font-medium truncate max-w-md">
+                      {customAudioFileName ? customAudioFileName : currentFeed.name}
+                    </span>
+                  </div>
+
+                  <div className="text-[#94A3B8]">
+                    {isMicIngestActive
+                      ? `MIC-01 • ${asrLanguage}`
+                      : currentFeed.channel.split(':')[0]}
                   </div>
                 </div>
 
-                {/* Animated Waveform Stage */}
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-2">
+                {/* Live Waveform Stage */}
+                <div className="min-h-[82px] flex flex-col items-center justify-center py-1">
                   {isDemoAudioLoaded ? (
-                    <div className="space-y-2 w-full max-w-sm flex flex-col items-center">
+                    <div className="w-full max-w-md flex flex-col items-center gap-2">
                       <canvas
                         ref={waveformCanvasRef}
-                        width={300}
+                        width={360}
                         height={46}
-                        className="rounded"
+                        className="rounded max-w-full"
                       />
-                      <div className="flex items-center gap-2 text-[11px] font-mono text-[#167D78]">
-                        <span>WHISPER SPEECH DIARIZATION: ACTIVE</span>
-                        {currentSegment && (
-                          <span className="px-2 py-0.5 rounded bg-[#17222B] border border-[#23313E] text-[#E6A23C]">
-                            {currentSegment.speaker} ({currentSegment.speakerRole})
+                      <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
+                        {isMicIngestActive ? (
+                          <span className="text-[#EF4444]">
+                            MIC ASR ACTIVE ({asrLanguage})
+                            {interimSpeechText ? ` — "${interimSpeechText}"` : ''}
+                          </span>
+                        ) : currentSegment ? (
+                          <>
+                            <span className="px-2 py-0.5 rounded bg-[#161F30] border border-[#222E42] text-[#14B8A6] font-semibold">
+                              {currentSegment.speaker} ({currentSegment.speakerRole})
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#0B111C] border border-[#222E42] text-[#94A3B8]">
+                              {currentSegment.originalLanguage}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-[#94A3B8]">
+                            {customAudioFileName
+                              ? 'Local Audio Waveform Active'
+                              : 'Ready — Press Play to start bulletin'}
                           </span>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="text-center space-y-2">
-                      <RadioIcon size={28} className="mx-auto text-[#78838D]" />
-                      <p className="text-xs text-[#8E98A0]">
-                        Click Play or choose a Preset Feed to begin broadcast intelligence.
-                      </p>
+                    <div className="text-center space-y-2 py-2">
+                      <p className="text-xs text-[#94A3B8] max-w-md">{t.live.awaitingFeed}</p>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => selectPresetFeed(activePresetId, true)}
+                        icon={<PlayIcon size={12} />}
+                      >
+                        {t.live.loadDemoFeedCta}
+                      </Button>
                     </div>
                   )}
                 </div>
 
-                {/* Player Controls Bar */}
-                <div className="space-y-1.5 bg-black/80 p-2.5 rounded-lg border border-[#23313E]">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-[#78838D]">
+                {/* Honest Limitation Notices */}
+                {micStatusError && (
+                  <div className="px-3 py-1.5 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-[11px] text-[#FBBF24]">
+                    {micStatusError}
+                  </div>
+                )}
+                {customAudioFileName && (
+                  <div className="px-3 py-1.5 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[11px] text-[#CBD5E1]">
+                    {t.live.customAudioNotice}
+                  </div>
+                )}
+                {!isSpeechRecognitionSupported && isMicIngestActive && !micStatusError && (
+                  <div className="px-3 py-1.5 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-[11px] text-[#FBBF24]">
+                    {t.live.browserSpeechUnavailable}
+                  </div>
+                )}
+
+                {/* Player Controls */}
+                <div className="bg-[#101724] p-2.5 rounded-lg border border-[#222E42] space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono text-[11px] text-[#94A3B8] tabular-nums">
                       {formatTimecode(playbackTime)}
                     </span>
                     <input
                       type="range"
+                      aria-label={t.live.scrubBar}
                       min="0"
                       max={feedDuration}
                       value={playbackTime}
                       onChange={(e) => seekTo(Number(e.target.value))}
-                      disabled={!isDemoAudioLoaded}
-                      className="w-full accent-[#167D78] cursor-pointer h-1.5"
+                      disabled={!isDemoAudioLoaded || isMicIngestActive}
+                      className="w-full accent-[#14B8A6] cursor-pointer h-1.5"
                     />
-                    <span className="font-mono text-[11px] text-[#78838D]">
+                    <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
                       {formatTimecode(feedDuration)}
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-[#94A3B8]">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5">
                       <button
                         onClick={togglePlay}
-                        className="p-1.5 text-[#F3F0E8] hover:text-[#E6A23C] rounded bg-[#17222B] border border-[#23313E] cursor-pointer"
-                        title={isPlaying ? 'Pause' : 'Play'}
+                        disabled={isMicIngestActive}
+                        className="p-1.5 text-[#090E17] bg-[#14B8A6] hover:bg-[#2DD4BF] rounded-md cursor-pointer disabled:opacity-40"
+                        title={isPlaying ? t.live.pause : t.live.play}
+                        aria-label={isPlaying ? t.live.pause : t.live.play}
                       >
                         {isPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
                       </button>
 
                       <button
                         onClick={() => seekTo(0)}
-                        className="p-1.5 text-[#94A3B8] hover:text-[#F3F0E8] rounded bg-[#17222B] border border-[#23313E] cursor-pointer"
-                        title="Restart"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="p-1.5 text-[#CBD5E1] hover:text-white rounded-md bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
+                        title={t.live.restart}
                       >
                         <RotateCcwIcon size={12} />
                       </button>
 
                       <button
                         onClick={() => seekTo(playbackTime - 10)}
-                        className="px-2 py-0.5 text-[11px] font-mono text-[#94A3B8] hover:text-[#F3F0E8] rounded bg-[#17222B] border border-[#23313E] cursor-pointer"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="px-2 py-1 text-[11px] font-mono text-[#CBD5E1] hover:text-white rounded-md bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
                       >
                         -10s
                       </button>
                       <button
                         onClick={() => seekTo(playbackTime + 10)}
-                        className="px-2 py-0.5 text-[11px] font-mono text-[#94A3B8] hover:text-[#F3F0E8] rounded bg-[#17222B] border border-[#23313E] cursor-pointer"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="px-2 py-1 text-[11px] font-mono text-[#CBD5E1] hover:text-white rounded-md bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
                       >
                         +10s
                       </button>
 
-                      <span className="text-[11px] font-mono text-[#78838D]">Speed:</span>
-                      {[1, 1.25].map((spd) => (
-                        <button
-                          key={spd}
-                          onClick={() => setPlaybackSpeed(spd)}
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded cursor-pointer ${
-                            playbackSpeed === spd
-                              ? 'bg-[#167D78] text-white font-bold'
-                              : 'text-[#94A3B8] hover:bg-[#17222B]'
-                          }`}
-                        >
-                          {spd}x
-                        </button>
-                      ))}
+                      <div className="hidden sm:flex items-center gap-1 ml-1">
+                        {[1, 1.25, 1.5].map((spd) => (
+                          <button
+                            key={spd}
+                            onClick={() => setPlaybackSpeedLevel(spd)}
+                            className={`text-[11px] font-mono px-1.5 py-0.5 rounded cursor-pointer ${
+                              playbackSpeed === spd
+                                ? 'bg-[#14B8A6]/25 text-[#2DD4BF] border border-[#14B8A6]/50 font-bold'
+                                : 'text-[#94A3B8] hover:bg-[#161F30]'
+                            }`}
+                          >
+                            {spd}x
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       <button
                         onClick={() => {
                           const next = !isSpeechSynthEnabled;
                           setIsSpeechSynthEnabled(next);
                           if (!next) broadcastAudioEngine.stopSpeech();
                         }}
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                        className={`text-[11px] px-2 py-1 rounded border transition-colors cursor-pointer ${
                           isSpeechSynthEnabled
-                            ? 'bg-[#167D78]/25 text-[#167D78] border-[#167D78]/50'
-                            : 'bg-[#17222B] text-[#78838D] border-[#23313E]'
+                            ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                            : 'bg-[#161F30] text-[#94A3B8] border-[#222E42]'
                         }`}
                       >
-                        🔊 Voice: {isSpeechSynthEnabled ? 'ON' : 'OFF'}
+                        {isSpeechSynthEnabled ? t.live.voiceReadbackOn : t.live.voiceReadbackOff}
                       </button>
 
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={toggleMute}
-                          className="p-1 text-[#F3F0E8] hover:text-[#E6A23C] cursor-pointer"
+                          className="p-1 text-[#CBD5E1] hover:text-[#14B8A6] cursor-pointer"
+                          aria-label={t.live.toggleMute}
                         >
-                          {isMuted ? <VolumeXIcon size={13} /> : <Volume2Icon size={13} />}
+                          {isMuted ? <VolumeXIcon size={14} /> : <Volume2Icon size={14} />}
                         </button>
                         <input
                           type="range"
+                          aria-label={t.live.volume}
                           min="0"
                           max="1"
                           step="0.05"
                           value={isMuted ? 0 : volume}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            setVolume(v);
-                            broadcastAudioEngine.setVolume(v);
-                          }}
-                          className="w-14 accent-[#167D78] cursor-pointer h-1"
+                          onChange={(e) => setVolumeLevel(Number(e.target.value))}
+                          className="w-16 accent-[#14B8A6] cursor-pointer h-1"
                         />
                       </div>
                     </div>
@@ -786,37 +754,124 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                 </div>
               </div>
 
-              {/* Live Diarized Transcript Container (Warm Light Surface Inside Desk) */}
-              <div className="bg-[#FFFFFF] border border-[#D9D4C7] rounded-lg p-3 text-[#101820] space-y-2.5">
-                <div className="flex items-center justify-between border-b border-[#D9D4C7] pb-2">
+              {/* Synchronized Live Events Bar */}
+              <div className="bg-[#0B111C] border border-[#222E42] rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#F8FAFC] flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-[#14B8A6]" />
+                    {t.live.detectedEvents} ({liveEvents.length})
+                  </span>
+                  <button
+                    onClick={() => openStoryContextForPreset(activePresetId)}
+                    className="text-[11px] text-[#14B8A6] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <LayersIcon size={12} />
+                    <span>{t.live.trackStory}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  {liveEvents.slice(0, 3).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
+                        ev.priority === 'critical'
+                          ? 'bg-[#DC2626]/10 border-[#DC2626]/40'
+                          : 'bg-[#101724] border-[#222E42]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
+                        <Badge
+                          variant={ev.priority === 'critical' ? 'alert' : 'teal'}
+                          size="sm"
+                        >
+                          {ev.type.toUpperCase()}
+                        </Badge>
+                        <span className="text-[#64748B]">{ev.timestamp}</span>
+                      </div>
+                      <p className="font-semibold text-[#F8FAFC] line-clamp-1">{ev.title}</p>
+                      <div className="flex items-center justify-between pt-1 border-t border-[#222E42]/60 text-[11px]">
+                        {typeof ev.timeSeconds === 'number' ? (
+                          <button
+                            onClick={() => seekTo(ev.timeSeconds!)}
+                            className="text-[#22D3EE] hover:underline font-mono cursor-pointer"
+                          >
+                            {t.live.jumpToMoment} ({ev.timeSeconds}s)
+                          </button>
+                        ) : (
+                          <span className="text-[#64748B] truncate">{ev.source}</span>
+                        )}
+                        <button
+                          onClick={() =>
+                            sendDispatchToDisplayStudio(
+                              {
+                                id: `ev-gfx-${ev.id}`,
+                                reporterId: 'rep-live',
+                                reporterName: ev.source,
+                                location: 'Live Event',
+                                timestamp: ev.timestamp,
+                                storyId: ev.storyId,
+                                storyTag: currentFeed.shortName,
+                                summary: ev.title,
+                                textUpdate: ev.description,
+                                status: ev.priority === 'critical' ? 'critical' : 'active',
+                              },
+                              ev.priority === 'critical' ? 'breaking-banner' : 'lower-third',
+                              false
+                            )
+                          }
+                          className="text-[#14B8A6] hover:underline cursor-pointer flex items-center gap-1"
+                        >
+                          <TvIcon size={11} />
+                          <span>{t.live.toGraphic}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Diarized Transcript Area */}
+              <div className="bg-[#0B111C] border border-[#222E42] rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#222E42] pb-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#101820]">
-                      Live Speech Transcript & Diarization
+                    <span className="text-xs font-semibold text-[#F8FAFC]">
+                      {isMicIngestActive ? t.live.micTranscriptTitle : t.live.transcriptTitle}
                     </span>
-                    <span className="text-[11px] font-mono text-[#78838D]">
-                      ({filteredTranscriptSegments.length} Segments)
+                    <span className="text-[11px] font-mono text-[#64748B]">
+                      ({filteredTranscriptSegments.length})
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setAutoScroll(!autoScroll)}
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                        autoScroll
-                          ? 'bg-[#167D78]/15 text-[#167D78] font-bold border border-[#167D78]/30'
-                          : 'text-[#78838D] hover:bg-[#F3F0E8]'
+                      onClick={() => setShowTranslations((prev) => !prev)}
+                      className={`text-[11px] px-2 py-0.5 rounded border cursor-pointer ${
+                        showTranslations
+                          ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                          : 'bg-[#101724] text-[#94A3B8] border-[#222E42]'
                       }`}
                     >
-                      AUTO-SCROLL: {autoScroll ? 'ON' : 'OFF'}
+                      {t.live.showTranslationToggle}
+                    </button>
+                    <button
+                      onClick={() => setAutoScroll(!autoScroll)}
+                      className={`text-[11px] font-mono px-2 py-0.5 rounded border cursor-pointer ${
+                        autoScroll
+                          ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                          : 'bg-[#101724] text-[#94A3B8] border-[#222E42]'
+                      }`}
+                    >
+                      {autoScroll ? t.live.autoScrollOn : t.live.autoScrollOff}
                     </button>
                   </div>
                 </div>
 
-                {/* Filter and Search Bar */}
+                {/* Search & Active Entity Filter */}
                 <div className="flex items-center gap-2">
                   <div className="flex-1">
                     <Input
-                      placeholder="Search speech segments or Indian newsmakers..."
+                      placeholder={t.live.searchTranscriptPlaceholder}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       leftIcon={<SearchIcon size={13} />}
@@ -825,97 +880,132 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                   {selectedEntityFilter && (
                     <button
                       onClick={() => setSelectedEntityFilter(null)}
-                      className="px-2 py-1 rounded bg-[#E6A23C]/15 border border-[#E6A23C]/30 text-[#96630E] text-[11px] font-mono cursor-pointer shrink-0"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#FBBF24] text-xs font-mono cursor-pointer shrink-0"
                     >
                       {selectedEntityFilter} ✕
                     </button>
                   )}
                 </div>
 
-                {/* Transcript Scroll Container */}
+                {/* Scrollable Transcript Feed */}
                 <div
                   ref={transcriptScrollRef}
-                  className="max-h-56 overflow-y-auto space-y-2 pr-1 text-xs"
+                  className="max-h-60 overflow-y-auto space-y-2 pr-1 text-xs select-text"
                 >
-                  {filteredTranscriptSegments.map((seg) => {
-                    const isCurrent =
-                      playbackTime >= seg.startSeconds && playbackTime <= seg.endSeconds;
+                  {filteredTranscriptSegments.length > 0 ? (
+                    filteredTranscriptSegments.map((seg) => {
+                      const isCurrent =
+                        isDemoAudioLoaded &&
+                        playbackTime >= seg.startSeconds &&
+                        playbackTime <= seg.endSeconds;
 
-                    return (
-                      <div
-                        key={seg.id}
-                        data-segment-id={seg.id}
-                        onClick={() => seekTo(seg.startSeconds)}
-                        className={`p-2.5 rounded-lg border transition-all cursor-pointer ${
-                          isCurrent
-                            ? 'bg-[#FAF8F3] border-[#167D78] ring-1 ring-[#167D78]/40 shadow-xs'
-                            : 'bg-[#FFFFFF] border-[#D9D4C7] hover:border-[#BFB6A4]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#D9D4C7]/60 text-[11px]">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`px-1.5 py-0.5 rounded font-bold ${
-                                seg.speakerRole === 'anchor'
-                                  ? 'bg-[#167D78]/15 text-[#167D78]'
-                                  : seg.speakerRole === 'reporter'
-                                  ? 'bg-[#E6A23C]/15 text-[#96630E]'
-                                  : 'bg-[#78838D]/15 text-[#101820]'
-                              }`}
-                            >
-                              {seg.speaker}
-                            </span>
-                            <span className="font-mono text-[#78838D]">
-                              {seg.timestamp}
-                            </span>
-                            {isCurrent && (
-                              <Badge variant="saffron" size="sm">
-                                <StatusDot status="warning" size="sm" pulse />
-                                ON AIR NOW
-                              </Badge>
-                            )}
+                      return (
+                        <div
+                          key={seg.id}
+                          data-segment-id={seg.id}
+                          onClick={() => !isMicIngestActive && seekTo(seg.startSeconds)}
+                          className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                            isCurrent
+                              ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/35'
+                              : 'bg-[#101724] border-[#222E42] hover:border-[#32435E]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#222E42]/70">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                                  seg.speakerRole === 'anchor'
+                                    ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
+                                    : seg.speakerRole === 'reporter'
+                                      ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
+                                      : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                                }`}
+                              >
+                                {seg.speaker}
+                              </span>
+                              <span className="font-mono text-[11px] text-[#64748B]">
+                                {seg.timestamp}
+                              </span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-[#0B111C] border border-[#222E42] text-[#94A3B8]">
+                                {seg.originalLanguage}
+                              </span>
+                              {isCurrent && (
+                                <Badge variant="alert" size="sm">
+                                  <StatusDot status="alert" size="sm" pulse />
+                                  {t.live.onAir}
+                                </Badge>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSendSegmentToGraphic(seg);
+                                }}
+                                className="text-[11px] text-[#CBD5E1] hover:text-[#14B8A6] px-2 py-0.5 rounded border border-[#222E42] bg-[#0B111C] flex items-center gap-1 cursor-pointer"
+                              >
+                                <TvIcon size={11} />
+                                <span>{t.live.toGraphic}</span>
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void navigator.clipboard.writeText(
+                                    `[${seg.timestamp}] ${seg.speaker}: ${seg.text}`
+                                  );
+                                  showToast(t.live.toastQuoteCopied);
+                                }}
+                                className="p-1 text-[#94A3B8] hover:text-white rounded border border-[#222E42] bg-[#0B111C] cursor-pointer"
+                                title={t.live.copyQuote}
+                              >
+                                <CopyIcon size={11} />
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSendToGraphic(seg);
-                              }}
-                              className="text-[10px] text-[#65717D] hover:text-[#167D78] px-1.5 py-0.5 rounded border border-[#D9D4C7] bg-[#FAF8F3] flex items-center gap-1 cursor-pointer"
-                              title="Send to Display Studio as Lower-Third"
-                            >
-                              <TvIcon size={11} />
-                              <span>To Graphic</span>
-                            </button>
+                          {/* Original Verbatim Transcript */}
+                          <p className="text-[#F8FAFC] leading-relaxed text-[13px]">{seg.text}</p>
+
+                          {/* Distinct English Translation Reference (only when original script is Hindi/Kannada) */}
+                          {showTranslations && seg.englishTranslation && (
+                            <div className="mt-2 px-2.5 py-1.5 rounded bg-[#090E17] border-l-2 border-[#14B8A6] text-[11px] text-[#94A3B8]">
+                              <span className="font-mono text-[10px] text-[#14B8A6] font-semibold mr-2">
+                                [{t.live.asrTranslationBadge}]
+                              </span>
+                              <span>{seg.englishTranslation}</span>
+                            </div>
+                          )}
+
+                          {/* Interactive Entity Tags */}
+                          <div className="flex flex-wrap items-center gap-1 pt-2">
+                            {seg.entities.map((ent, idx) => (
+                              <button
+                                key={idx}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedEntityFilter(ent.text);
+                                }}
+                                className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#090E17] border border-[#222E42] text-[#2DD4BF] hover:border-[#14B8A6] transition-colors cursor-pointer"
+                              >
+                                {ent.type}: {ent.text}
+                              </button>
+                            ))}
                           </div>
                         </div>
-
-                        <p className="text-[#101820] leading-relaxed">
-                          {seg.text}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-1 pt-1.5">
-                          {seg.entities.map((ent, i) => (
-                            <button
-                              key={i}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedEntityFilter(ent.text);
-                              }}
-                              className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#F3F0E8] border border-[#D9D4C7] text-[#167D78] hover:border-[#167D78] transition-colors cursor-pointer"
-                            >
-                              {ent.type}: {ent.text}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  ) : (
+                    <div className="py-8 text-center text-xs text-[#94A3B8]">
+                      {customAudioFileName
+                        ? t.live.customAudioNotice
+                        : t.live.noMatchingSegments}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
-          </div>
+          </Card>
         </div>
 
         {/* =========================================================================
@@ -923,288 +1013,267 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
            ========================================================================= */}
         <div className="lg:col-span-4 space-y-4">
           <Card
-            title="STORY & BROADCAST CONTEXT"
-            subtitle="Narrative Delta & Timeline"
+            title={t.modules.storyContextName}
+            subtitle={linkedStory.totalAirtime}
             badge={
-              <Badge variant="saffron" size="sm">
-                RESUMED AIRTIME
+              <Badge variant={linkedStory.status === 'RESUMED' ? 'saffron' : 'teal'} size="sm">
+                {linkedStory.status}
               </Badge>
             }
             actions={
               <button
-                onClick={() => onSelectModule('story-context')}
-                className="text-[11px] font-mono text-[#65717D] hover:text-[#101820] flex items-center gap-1 cursor-pointer"
-                title="Expand Story Context"
+                onClick={() => openStoryContextForPreset(activePresetId)}
+                className="text-xs text-[#14B8A6] hover:text-[#2DD4BF] flex items-center gap-1 cursor-pointer font-medium"
               >
-                <span>Expand</span>
+                <span>{t.story.expandModule}</span>
                 <ExternalLinkIcon size={11} />
               </button>
             }
           >
-            <div className="space-y-3.5 text-xs">
-              {/* Active Story Headline */}
-              <div className="p-3 rounded-lg bg-[#FAF8F3] border border-[#D9D4C7] space-y-1">
-                <span className="text-[10px] uppercase font-bold text-[#167D78] font-mono">
-                  Primary News Dossier
-                </span>
-                <h4 className="text-sm font-serif font-bold text-[#101820] leading-snug">
-                  Karnataka Cabinet Clears ₹15,611 Cr Namma Metro Phase 3 ORR Corridor
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-lg bg-[#0B111C] border border-[#222E42] space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-mono">
+                  <span className="text-[#14B8A6] font-semibold uppercase">
+                    {t.story.demoContextTag}
+                  </span>
+                  <span className="text-[#F59E0B]">
+                    {t.story.interruptionDuration}: {linkedStory.interruptionDuration}
+                  </span>
+                </div>
+                <h4 className="text-sm font-serif font-bold text-[#F8FAFC] leading-snug">
+                  {linkedStory.headline}
                 </h4>
-                <div className="flex items-center gap-2 pt-1 text-[11px] text-[#78838D] font-mono">
-                  <span>Airtime: 00:24:18</span>
-                  <span>•</span>
-                  <span>31 Stations</span>
-                  <span>•</span>
-                  <span>BMRCL</span>
-                </div>
               </div>
 
-              {/* 3-Phase Timeline: Progression -> Interruption -> Resumption */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-mono text-[#78838D]">
-                  <span className="font-semibold text-[#101820]">STORY LIFECYCLE AXIS</span>
-                  <span className="text-[#E6A23C]">Interrupted: 04m 12s</span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
-                  <div className="p-2 rounded bg-[#FAF8F3] border border-[#D9D4C7]">
-                    <span className="text-[#65717D] block font-bold">1. FLOOR DEBATE</span>
-                    <span className="text-[10px] text-[#78838D]">10:30 - 10:48</span>
-                  </div>
-                  <div className="p-2 rounded bg-[#C9423A]/10 border border-[#C9423A]/40 text-[#C9423A]">
-                    <span className="block font-bold">2. RAIN ALERT</span>
-                    <span className="text-[10px]">10:48 - 10:52</span>
-                  </div>
-                  <div className="p-2 rounded bg-[#167D78]/15 border border-[#167D78]/40 text-[#167D78]">
-                    <span className="block font-bold">3. RESUMED (11-0)</span>
-                    <span className="text-[10px]">10:52 - Present</span>
-                  </div>
-                </div>
+              {/* Timeline Progression Pills */}
+              <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
+                {linkedStory.timelineSegments.slice(0, 3).map((phase, idx) => (
+                  <button
+                    key={phase.id}
+                    onClick={() => jumpToBroadcastMoment(linkedStory.presetId, phase.seekSeconds)}
+                    className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      phase.type === 'interruption'
+                        ? 'bg-[#DC2626]/10 border-[#DC2626]/40 text-[#FCA5A5]'
+                        : phase.type === 'resumption'
+                          ? 'bg-[#14B8A6]/15 border-[#14B8A6]/40 text-[#2DD4BF]'
+                          : 'bg-[#0B111C] border-[#222E42] text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="block font-bold truncate">
+                      {idx + 1}. {phase.label}
+                    </span>
+                    <span className="text-[10px] opacity-80">{phase.timeRange}</span>
+                  </button>
+                ))}
               </div>
 
-              {/* Narrative Delta: Before vs During vs Resumption */}
-              <div className="space-y-2 border-t border-[#D9D4C7] pt-2.5">
-                <span className="text-[11px] font-bold text-[#101820] uppercase font-mono block">
-                  Synthesized Narrative Delta
-                </span>
-
-                <div className="p-2.5 rounded bg-[#FAF8F3] border border-[#D9D4C7] space-y-1">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[#65717D]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#78838D]" />
-                    <span>BEFORE INTERRUPTION</span>
-                  </div>
-                  <p className="text-[#101820] text-xs leading-relaxed">
-                    Initial coverage focused on contentious cabinet debate over central equity sharing and BMRCL revised DPR.
-                  </p>
+              {/* Continuity Brief */}
+              <div className="space-y-2 border-t border-[#222E42] pt-2.5">
+                <div className="p-2.5 rounded-lg bg-[#0B111C] border border-[#222E42] space-y-1">
+                  <span className="text-[10px] font-mono font-semibold text-[#94A3B8] uppercase">
+                    {t.story.beforeInterruption}
+                  </span>
+                  <p className="text-[#CBD5E1] leading-relaxed">{linkedStory.narrativeBefore}</p>
                 </div>
 
-                <div className="p-2.5 rounded bg-[#E6A23C]/10 border border-[#E6A23C]/30 space-y-1">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[#96630E]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#E6A23C]" />
-                    <span>NEW INFO RECEIVED DURING BREAK</span>
-                  </div>
-                  <p className="text-[#101820] text-xs leading-relaxed">
-                    Chief Minister signed side-letter rider guaranteeing zero private residential land acquisition along Phase 3A.
-                  </p>
+                <div className="p-2.5 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/30 space-y-1">
+                  <span className="text-[10px] font-mono font-semibold text-[#FBBF24] uppercase">
+                    {t.story.duringInterruption}
+                  </span>
+                  <p className="text-[#F8FAFC] leading-relaxed">{linkedStory.newInfoReceived}</p>
                 </div>
 
-                <div className="p-2.5 rounded bg-[#167D78]/10 border border-[#167D78]/30 space-y-1">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[#167D78]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#167D78]" />
-                    <span>RESUMPTION SYNTHESIS</span>
-                  </div>
-                  <p className="text-[#101820] text-xs leading-relaxed">
-                    Full unanimous clearance confirmed. ORR Companies Association and BMRCL form joint implementation cell.
+                <div className="p-2.5 rounded-lg bg-[#14B8A6]/10 border border-[#14B8A6]/30 space-y-1">
+                  <span className="text-[10px] font-mono font-semibold text-[#2DD4BF] uppercase">
+                    {t.story.resumptionSynthesis}
+                  </span>
+                  <p className="text-[#F8FAFC] leading-relaxed">
+                    {linkedStory.narrativeResumption}
                   </p>
                 </div>
               </div>
 
-              {/* Verified Soundbite Quick Player */}
-              <div className="p-2.5 rounded-lg bg-[#FAF8F3] border border-[#D9D4C7] flex items-center justify-between">
-                <div>
-                  <span className="font-semibold text-[#101820] block">Anand Kulkarni (ORRCA)</span>
-                  <span className="text-[11px] text-[#78838D]">"6.5L commuters benefit from ORR line"</span>
+              {/* Key Soundbite Seek Button */}
+              {linkedStory.quotes[0] && (
+                <div className="p-2.5 rounded-lg bg-[#0B111C] border border-[#222E42] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[#F8FAFC] block truncate">
+                      {linkedStory.quotes[0].speaker}
+                    </span>
+                    <span className="text-[11px] text-[#94A3B8] block truncate">
+                      "{linkedStory.quotes[0].text}"
+                    </span>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      seekTo(linkedStory.quotes[0].seekSeconds);
+                      broadcastAudioEngine.speakSegment(
+                        linkedStory.quotes[0].text,
+                        'reporter',
+                        linkedStory.quotes[0].language
+                      );
+                    }}
+                    icon={<PlayIcon size={11} />}
+                  >
+                    {linkedStory.quotes[0].audioDuration}
+                  </Button>
                 </div>
-                <button
-                  onClick={() => seekTo(143)}
-                  className="px-2.5 py-1 rounded bg-[#167D78] text-white text-xs font-semibold hover:bg-[#12635F] cursor-pointer flex items-center gap-1"
-                >
-                  <PlayIcon size={11} />
-                  <span>0:22s</span>
-                </button>
-              </div>
+              )}
             </div>
           </Card>
         </div>
       </div>
 
-      {/* ROW 2: BOTTOM WORKSPACE
-          Zone C: FIELD CONNECT (4 cols) | Zone D: DISPLAY STUDIO (4 cols) | Zone E: BROADCAST MEMORY (4 cols) */}
+      {/* =========================================================================
+          ROW 2: ZONE C (FIELD CONNECT) | ZONE D (DISPLAY STUDIO) | ZONE E (BROADCAST MEMORY)
+         ========================================================================= */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4 items-start">
-        {/* =========================================================================
-            ZONE C: FIELD CONNECT — TACTICAL DISPATCH MAP (4 of 12 cols)
-           ========================================================================= */}
-        <div className="lg:col-span-4 space-y-4">
+        {/* ZONE C: FIELD CONNECT */}
+        <div className="lg:col-span-4">
           <Card
-            title="FIELD-TO-STUDIO CONNECT"
-            subtitle="Ground Dispatches & Live Links"
+            title={
+              <div className="flex items-center gap-2">
+                <MapPinIcon size={15} className="text-[#F59E0B]" />
+                <span className="text-sm font-semibold text-[#F8FAFC]">
+                  {t.modules.fieldConnectName}
+                </span>
+              </div>
+            }
             badge={
-              <Badge variant="teal" size="sm">
-                4 REPORTERS ACTIVE
+              <Badge variant="saffron" size="sm">
+                {t.field.simulatedUnitBadge}
               </Badge>
             }
             actions={
               <button
                 onClick={() => onSelectModule('field-connect')}
-                className="text-[11px] font-mono text-[#65717D] hover:text-[#101820] flex items-center gap-1 cursor-pointer"
-                title="Expand Field Connect"
+                className="text-xs text-[#14B8A6] hover:text-[#2DD4BF] flex items-center gap-1 cursor-pointer font-medium"
               >
-                <span>Expand</span>
+                <span>{t.live.focusModule}</span>
                 <ExternalLinkIcon size={11} />
               </button>
             }
           >
-            <div className="space-y-3">
-              {/* Map Scope Switcher */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center p-0.5 rounded bg-[#F3F0E8] border border-[#D9D4C7] text-[11px] font-mono">
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center p-0.5 rounded-lg bg-[#0B111C] border border-[#222E42] text-[11px]">
                   <button
                     onClick={() => setMapScope('bengaluru')}
                     className={`px-2 py-0.5 rounded cursor-pointer ${
                       mapScope === 'bengaluru'
-                        ? 'bg-[#167D78] text-white font-bold'
-                        : 'text-[#65717D]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-bold'
+                        : 'text-[#94A3B8]'
                     }`}
                   >
-                    Bengaluru Sector
+                    {t.field.bengaluruSector}
                   </button>
                   <button
                     onClick={() => setMapScope('national')}
                     className={`px-2 py-0.5 rounded cursor-pointer ${
                       mapScope === 'national'
-                        ? 'bg-[#167D78] text-white font-bold'
-                        : 'text-[#65717D]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-bold'
+                        : 'text-[#94A3B8]'
                     }`}
                   >
-                    National Bureaus
+                    {t.field.nationalBureaus}
                   </button>
                 </div>
-
-                <span className="text-[10px] text-[#78838D] font-mono">
-                  GPS: 12.9716° N, 77.5946° E
-                </span>
+                <span className="text-[10px] text-[#64748B] font-mono uppercase">{t.app.simulatedMap}</span>
               </div>
 
-              {/* Tactical Dark Coordinate Map */}
-              <div className="relative aspect-[16/9] w-full rounded-lg bg-[#101820] border border-[#23313E] p-2 overflow-hidden flex flex-col justify-between">
-                {/* Simulated Geographic Grid Overlay */}
-                <div className="absolute inset-0 opacity-15 pointer-events-none bg-[radial-gradient(#167D78_1px,transparent_1px)] [background-size:16px_16px]" />
-
-                <div className="relative z-10 flex items-center justify-between text-[10px] font-mono text-[#78838D]">
-                  <span>GRID: {mapScope === 'bengaluru' ? 'BLR-METRO-ZONE-4' : 'IND-NAT-CORRIDOR'}</span>
-                  <span className="text-[#E6A23C]">LIVE TELEMETRY</span>
+              {/* Restrained Tactical Coordinate Preview */}
+              <div className="relative aspect-[16/9] w-full rounded-lg bg-[#070B12] border border-[#222E42] p-2.5 overflow-hidden flex flex-col justify-between">
+                <div className="absolute inset-0 opacity-15 pointer-events-none bg-[radial-gradient(#14B8A6_1px,transparent_1px)] [background-size:16px_16px]" />
+                <div className="relative z-10 flex items-center justify-between text-[10px] font-mono text-[#64748B]">
+                  <span>{mapScope === 'bengaluru' ? t.field.bengaluruBureaus : t.field.delhiMumbai}</span>
+                  <span className="text-[#F59E0B]">{t.app.demoPositions}</span>
                 </div>
 
-                {/* Plotted Node Pins */}
                 <div className="relative z-10 flex-1 flex items-center justify-around px-2">
                   {mapScope === 'bengaluru' ? (
                     <>
-                      {/* Vidhana Soudha Pin */}
                       <button
                         onClick={() => setSelectedReporterId('rep-rohan')}
-                        className={`flex flex-col items-center gap-1 cursor-pointer transition-transform hover:scale-105 ${
-                          selectedReporterId === 'rep-rohan' ? 'scale-110' : ''
-                        }`}
+                        className="flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform"
                       >
-                        <div className="w-5 h-5 rounded-full bg-[#167D78] border-2 border-white flex items-center justify-center shadow-lg">
-                          <MapPinIcon size={11} className="text-white" />
+                        <div className="w-5 h-5 rounded-full bg-[#14B8A6] border-2 border-white flex items-center justify-center">
+                          <MapPinIcon size={11} className="text-[#090E17]" />
                         </div>
-                        <span className="text-[9px] font-mono text-[#F3F0E8] bg-black/80 px-1 rounded">
+                        <span className="text-[10px] font-mono text-[#F8FAFC] bg-black/80 px-1.5 rounded">
                           Vidhana Soudha
                         </span>
                       </button>
-
-                      {/* Bellandur Pin */}
                       <button
                         onClick={() => setSelectedReporterId('rep-ananya')}
-                        className={`flex flex-col items-center gap-1 cursor-pointer transition-transform hover:scale-105 ${
-                          selectedReporterId === 'rep-ananya' ? 'scale-110' : ''
-                        }`}
+                        className="flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform"
                       >
-                        <div className="w-5 h-5 rounded-full bg-[#E6A23C] border-2 border-white flex items-center justify-center shadow-lg">
-                          <MapPinIcon size={11} className="text-[#101820]" />
+                        <div className="w-5 h-5 rounded-full bg-[#F59E0B] border-2 border-white flex items-center justify-center">
+                          <MapPinIcon size={11} className="text-[#090E17]" />
                         </div>
-                        <span className="text-[9px] font-mono text-[#F3F0E8] bg-black/80 px-1 rounded">
+                        <span className="text-[10px] font-mono text-[#F8FAFC] bg-black/80 px-1.5 rounded">
                           Bellandur ORR
                         </span>
                       </button>
                     </>
                   ) : (
                     <>
-                      <div className="flex flex-col items-center gap-1">
-                        <div className="w-5 h-5 rounded-full bg-[#167D78] border-2 border-white flex items-center justify-center">
-                          <MapPinIcon size={11} className="text-white" />
+                      <button
+                        onClick={() => setSelectedReporterId('rep-vikram')}
+                        className="flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform"
+                      >
+                        <div className="w-5 h-5 rounded-full bg-[#14B8A6] border-2 border-white flex items-center justify-center">
+                          <MapPinIcon size={11} className="text-[#090E17]" />
                         </div>
-                        <span className="text-[9px] font-mono text-[#F3F0E8] bg-black/80 px-1 rounded">
-                          New Delhi Bureau
+                        <span className="text-[10px] font-mono text-[#F8FAFC] bg-black/80 px-1.5 rounded">
+                          New Delhi
                         </span>
-                      </div>
-                      <div className="flex flex-col items-center gap-1">
-                        <div className="w-5 h-5 rounded-full bg-[#167D78] border-2 border-white flex items-center justify-center">
-                          <MapPinIcon size={11} className="text-white" />
+                      </button>
+                      <button
+                        onClick={() => setSelectedReporterId('rep-deepak')}
+                        className="flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform"
+                      >
+                        <div className="w-5 h-5 rounded-full bg-[#22D3EE] border-2 border-white flex items-center justify-center">
+                          <MapPinIcon size={11} className="text-[#090E17]" />
                         </div>
-                        <span className="text-[9px] font-mono text-[#F3F0E8] bg-black/80 px-1 rounded">
-                          Mumbai RBI Desk
+                        <span className="text-[10px] font-mono text-[#F8FAFC] bg-black/80 px-1.5 rounded">
+                          Mumbai RBI
                         </span>
-                      </div>
+                      </button>
                     </>
                   )}
                 </div>
 
-                <div className="relative z-10 text-[10px] font-mono text-[#78838D] flex justify-between">
-                  <span>CORRESPONDENT: ROHAN SENGUPTA</span>
-                  <span className="text-[#167D78]">SDI LINK LOCKED</span>
+                <div className="relative z-10 text-[10px] font-mono text-[#94A3B8] truncate">
+                  {activeReporterLabel}
                 </div>
               </div>
 
-              {/* Ground Dispatches Stream */}
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {fieldDispatches.map((disp) => (
+              {/* Field Dispatches Stream */}
+              <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                {fieldDispatches.slice(0, 3).map((disp) => (
                   <div
                     key={disp.id}
-                    className="p-2.5 rounded-lg border border-[#D9D4C7] bg-[#FAF8F3] hover:border-[#78838D] transition-colors text-xs space-y-1.5"
+                    className="p-2.5 rounded-lg border border-[#222E42] bg-[#0B111C] space-y-1.5"
                   >
                     <div className="flex items-center justify-between text-[11px]">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-[#101820]">{disp.reporterName}</span>
-                        <span className="text-[#78838D]">({disp.location.split('—')[0]})</span>
-                      </div>
-                      <span className="font-mono text-[10px] text-[#78838D]">{disp.timestamp}</span>
+                      <span className="font-semibold text-[#F8FAFC]">{disp.reporterName}</span>
+                      <span className="font-mono text-[10px] text-[#64748B]">{disp.timestamp}</span>
                     </div>
-
-                    <p className="text-[#101820] text-xs leading-relaxed">
-                      {disp.summary}
-                    </p>
-
-                    <div className="flex items-center justify-between pt-1 border-t border-[#D9D4C7]">
+                    <p className="text-[#CBD5E1] text-xs leading-relaxed">{disp.summary}</p>
+                    <div className="flex items-center justify-between pt-1 border-t border-[#222E42]/70 text-[11px]">
                       <button
-                        onClick={() => {
-                          pushDispatchToLive(disp);
-                          showToast(`Injected ${disp.reporterName}'s dispatch into Live Stream`);
-                        }}
-                        className="text-[10px] text-[#167D78] hover:underline font-semibold cursor-pointer"
+                        onClick={() => pushDispatchToLive(disp, false)}
+                        className="text-[#14B8A6] hover:underline font-medium cursor-pointer"
                       >
-                        Push to Live Feed →
+                        {t.field.pushToLive} →
                       </button>
-
                       <button
-                        onClick={() => {
-                          sendDispatchToDisplayStudio(disp);
-                          showToast(`Queued Lower-Third for ${disp.reporterName}`);
-                        }}
-                        className="text-[10px] text-[#78838D] hover:text-[#101820] cursor-pointer"
+                        onClick={() => sendDispatchToDisplayStudio(disp, undefined, false)}
+                        className="text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
                       >
-                        Send to Display Studio
+                        {t.field.sendToDisplay}
                       </button>
                     </div>
                   </div>
@@ -1214,245 +1283,231 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
           </Card>
         </div>
 
-        {/* =========================================================================
-            ZONE D: DISPLAY STUDIO — 16:9 GRAPHICS WORKSPACE (4 of 12 cols)
-           ========================================================================= */}
-        <div className="lg:col-span-4 space-y-4">
+        {/* ZONE D: DISPLAY STUDIO */}
+        <div className="lg:col-span-4">
           <Card
-            title="INTELLIGENT DISPLAY STUDIO"
-            subtitle="16:9 Broadcast Graphic Workspace"
+            title={
+              <div className="flex items-center gap-2">
+                <TvIcon size={15} className="text-[#22D3EE]" />
+                <span className="text-sm font-semibold text-[#F8FAFC]">
+                  {t.modules.displayStudioName}
+                </span>
+              </div>
+            }
             badge={
               <Badge variant="saffron" size="sm">
-                {pendingApprovalsCount} PENDING
+                {pendingApprovalsCount} {t.display.filterPending}
               </Badge>
             }
             actions={
               <button
                 onClick={() => onSelectModule('display-engine')}
-                className="text-[11px] font-mono text-[#65717D] hover:text-[#101820] flex items-center gap-1 cursor-pointer"
-                title="Expand Display Studio"
+                className="text-xs text-[#14B8A6] hover:text-[#2DD4BF] flex items-center gap-1 cursor-pointer font-medium"
               >
-                <span>Expand</span>
+                <span>{t.live.focusModule}</span>
                 <ExternalLinkIcon size={11} />
               </button>
             }
           >
             <div className="space-y-3 text-xs">
-              {/* Graphic Preview Monitor */}
-              <div className="relative aspect-[16/9] w-full rounded-lg bg-[#101820] border border-[#23313E] overflow-hidden flex flex-col justify-between p-2 text-[#F3F0E8]">
-                {/* Title safe guides */}
-                {showSafeAreas && (
-                  <div className="absolute inset-2 border border-dashed border-[#78838D]/40 pointer-events-none">
-                    <span className="absolute top-1 left-1 text-[8px] font-mono text-[#78838D]">
-                      TITLE SAFE (80%)
-                    </span>
-                  </div>
-                )}
-
-                <div className="relative z-10 flex items-center justify-between text-[10px] font-mono">
-                  <span className="bg-black/60 px-1.5 py-0.2 rounded text-[#E6A23C]">
-                    GRAPHIC PREVIEW CANVAS
-                  </span>
-                  <button
-                    onClick={() => setShowSafeAreas(!showSafeAreas)}
-                    className="text-[#78838D] hover:text-white cursor-pointer"
-                  >
-                    Safe Guides: {showSafeAreas ? 'ON' : 'OFF'}
-                  </button>
-                </div>
-
-                {/* Rendered Live Lower-Third Banner */}
-                <div className="relative z-10 w-full mb-1">
-                  <div className="bg-[#101820]/95 border-l-4 border-[#E6A23C] p-2 rounded shadow-2xl backdrop-blur-xs">
-                    <div className="flex items-center gap-1.5 text-[9px] font-mono font-bold text-[#E6A23C] mb-0.5 uppercase">
-                      <span className="w-1.5 h-1.5 bg-[#C9423A] rounded-full animate-pulse" />
-                      <span>{previewAsset.category}</span>
-                      <span>•</span>
-                      <span>{previewAsset.storyTag}</span>
-                    </div>
-                    <div className="text-xs font-serif font-bold text-[#F3F0E8] leading-tight truncate">
-                      {previewAsset.headline}
-                    </div>
-                    <div className="text-[10px] text-[#8E98A0] font-sans truncate">
-                      {previewAsset.subline}
-                    </div>
-                  </div>
-                </div>
+              <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8]">
+                <span>{t.display.programOutputPreview}</span>
+                <button
+                  onClick={() => setShowSafeAreas(!showSafeAreas)}
+                  className="text-[#14B8A6] hover:underline cursor-pointer"
+                >
+                  {showSafeAreas ? t.display.safeGuidesOn : t.display.safeGuidesOff}
+                </button>
               </div>
+
+              <BroadcastGraphicPreview
+                asset={previewAsset}
+                showSafeGuides={showSafeAreas}
+                compact
+              />
 
               {/* Graphic Assets Queue */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-mono text-[#78838D]">
-                  <span className="font-semibold text-[#101820]">GRAPHIC APPROVAL QUEUE</span>
-                  <span>{graphicAssets.length} Assets</span>
-                </div>
-
-                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                  {graphicAssets.slice(0, 3).map((asset, idx) => (
-                    <div
-                      key={asset.id}
-                      onClick={() => setSelectedGraphicIndex(idx)}
-                      className={`p-2 rounded border cursor-pointer transition-all ${
-                        selectedGraphicIndex === idx
-                          ? 'bg-[#FAF8F3] border-[#167D78] ring-1 ring-[#167D78]/30'
-                          : 'bg-[#FFFFFF] border-[#D9D4C7] hover:border-[#78838D]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px] pb-1">
-                        <span className="font-bold text-[#101820] truncate max-w-[180px]">
-                          {asset.headline}
-                        </span>
-                        <Badge
-                          variant={asset.status === 'APPROVED' ? 'teal' : 'saffron'}
-                          size="sm"
-                        >
-                          {asset.status}
-                        </Badge>
-                      </div>
-                      <span className="text-[10px] text-[#78838D] block truncate">
-                        {asset.subline}
-                      </span>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                {graphicAssets.slice(0, 4).map((asset, idx) => (
+                  <button
+                    key={asset.id}
+                    onClick={() => setSelectedGraphicIndex(idx)}
+                    className={`w-full text-left p-2 rounded-lg border cursor-pointer transition-all ${
+                      safeGraphicIndex === idx
+                        ? 'bg-[#161F30] border-[#14B8A6]'
+                        : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] pb-0.5">
+                      <span className="font-semibold text-[#F8FAFC] truncate">{asset.headline}</span>
+                      <Badge
+                        variant={
+                          asset.status === 'ON-AIR'
+                            ? 'alert'
+                            : asset.status === 'APPROVED'
+                              ? 'approved'
+                              : asset.status === 'PENDING'
+                                ? 'saffron'
+                                : 'neutral'
+                        }
+                        size="sm"
+                      >
+                        {asset.status}
+                      </Badge>
                     </div>
-                  ))}
-                </div>
+                    <span className="text-[11px] text-[#94A3B8] block truncate">
+                      {asset.subline}
+                    </span>
+                  </button>
+                ))}
               </div>
 
-              {/* Producer Review Actions */}
-              <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-[#D9D4C7]">
+              {/* Producer Controls */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 border-t border-[#222E42]">
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => {
-                    approveAssetForAir(previewAsset.id);
-                    showToast(`Approved "${previewAsset.headline}" for live on-air broadcast`);
-                  }}
-                  className="w-full text-[10px]"
+                  onClick={() => approveAssetForAir(previewAsset.id)}
+                  className="w-full text-[11px]"
                 >
-                  Approve Air
+                  {t.display.approveForAir}
                 </Button>
-
                 <Button
-                  variant="warning"
+                  variant="saffron"
                   size="sm"
-                  onClick={() => {
-                    requestAssetRevision(previewAsset.id, 'Verify headline numbers with BMRCL');
-                    showToast(`Revision requested for "${previewAsset.headline}"`);
-                  }}
-                  className="w-full text-[10px]"
+                  onClick={() => takeAssetOnAir(previewAsset.id)}
+                  className="w-full text-[11px]"
                 >
-                  Request Rev
+                  {t.display.takeOnAir}
                 </Button>
-
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => requestAssetRevision(previewAsset.id, 'Verify numbers')}
+                  className="w-full text-[11px]"
+                >
+                  {t.display.requestRevision}
+                </Button>
                 <Button
                   variant="alert"
                   size="sm"
-                  onClick={() => {
-                    rejectAsset(previewAsset.id);
-                    showToast(`Rejected graphic asset`);
-                  }}
-                  className="w-full text-[10px]"
+                  onClick={() => setRejectConfirmId(previewAsset.id)}
+                  className="w-full text-[11px]"
                 >
-                  Reject
+                  {t.display.rejectAsset}
                 </Button>
               </div>
             </div>
           </Card>
         </div>
 
-        {/* =========================================================================
-            ZONE E: BROADCAST MEMORY — ARCHIVES & CITATIONS (4 of 12 cols)
-           ========================================================================= */}
-        <div className="lg:col-span-4 space-y-4">
+        {/* ZONE E: BROADCAST MEMORY */}
+        <div className="lg:col-span-4">
           <Card
-            title="BROADCAST MEMORY"
-            subtitle="Searchable Archives & Verified Citations"
+            title={
+              <div className="flex items-center gap-2">
+                <DatabaseIcon size={15} className="text-[#14B8A6]" />
+                <span className="text-sm font-semibold text-[#F8FAFC]">
+                  {t.modules.broadcastMemoryName}
+                </span>
+              </div>
+            }
             badge={
-              <Badge variant="neutral" size="sm">
-                GROUNDED
+              <Badge variant="approved" size="sm">
+                {memoryRecords.length} RECORDS
               </Badge>
             }
             actions={
               <button
                 onClick={() => onSelectModule('broadcast-memory')}
-                className="text-[11px] font-mono text-[#65717D] hover:text-[#101820] flex items-center gap-1 cursor-pointer"
-                title="Expand Broadcast Memory"
+                className="text-xs text-[#14B8A6] hover:text-[#2DD4BF] flex items-center gap-1 cursor-pointer font-medium"
               >
-                <span>Expand</span>
+                <span>{t.live.focusModule}</span>
                 <ExternalLinkIcon size={11} />
               </button>
             }
           >
             <div className="space-y-3 text-xs">
-              {/* Memory Search */}
-              <Input
-                placeholder="Search historical transcripts & BMRCL resolutions..."
-                value={memorySearchQuery}
-                onChange={(e) => setMemorySearchQuery(e.target.value)}
-                leftIcon={<SearchIcon size={13} />}
-              />
-
-              {/* Grounded Verbatim Citations List */}
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {archiveCitations.map((citation) => (
-                  <div
-                    key={citation.id}
-                    className="p-2.5 rounded-lg border border-[#D9D4C7] bg-[#FAF8F3] space-y-1 hover:border-[#167D78] transition-colors"
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder={t.memory.searchPlaceholder}
+                  value={memorySearchQuery}
+                  onChange={(e) => setMemorySearchQuery(e.target.value)}
+                  leftIcon={<SearchIcon size={13} />}
+                />
+                {memorySearchQuery && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setMemorySearchQuery('')}
                   >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-[#101820]">{citation.speaker}</span>
-                        <span className="text-[#78838D]">({citation.source})</span>
-                      </div>
-                      <span className="font-mono text-[10px] text-[#78838D]">
-                        {citation.timestamp}
-                      </span>
-                    </div>
-
-                    <p className="text-[#101820] italic text-xs leading-relaxed">
-                      "{citation.text}"
-                    </p>
-
-                    <div className="flex items-center justify-between pt-1 border-t border-[#D9D4C7]/60 text-[10px] text-[#78838D] font-mono">
-                      <span>Story: {citation.story}</span>
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(`[${citation.timestamp}] ${citation.speaker}: "${citation.text}"`);
-                          showToast('Copied grounded citation to clipboard');
-                        }}
-                        className="text-[#167D78] hover:underline flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <CopyIcon size={10} />
-                        <span>Copy</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                    {t.memory.clearSearchBtn}
+                  </Button>
+                )}
               </div>
 
-              {/* Speaker Airtime Distribution Metric */}
-              <div className="p-2.5 rounded-lg bg-[#FFFFFF] border border-[#D9D4C7] space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-mono text-[#78838D]">
-                  <span className="font-bold text-[#101820]">SPEAKER AIRTIME SHARE</span>
-                  <span>Active Session</span>
-                </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1 select-text">
+                {filteredMemoryRecords.length > 0 ? (
+                  filteredMemoryRecords.map((citation) => (
+                    <div
+                      key={citation.id}
+                      className="p-2.5 rounded-lg border border-[#222E42] bg-[#0B111C] space-y-1.5 hover:border-[#32435E] transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-[#F8FAFC] truncate">
+                            {citation.speaker}
+                          </span>
+                          {citation.type === 'session' && (
+                            <Badge variant="teal" size="sm">
+                              {t.memory.sessionCaptureBadge}
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="font-mono text-[10px] text-[#64748B] shrink-0">
+                          {citation.timestamp}
+                        </span>
+                      </div>
 
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#101820]">Priya Swaminathan (Studio Anchor)</span>
-                    <span className="font-mono text-[#167D78] font-bold">38%</span>
-                  </div>
-                  <div className="w-full bg-[#EAE5D9] h-1.5 rounded-full overflow-hidden">
-                    <div className="bg-[#167D78] h-full rounded-full" style={{ width: '38%' }} />
-                  </div>
+                      <p className="text-[#CBD5E1] text-xs leading-relaxed">
+                        "{citation.text}"
+                      </p>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[#101820]">Rohan Sengupta (Vidhana Soudha)</span>
-                    <span className="font-mono text-[#E6A23C] font-bold">32%</span>
+                      {citation.englishTranslation && (
+                        <p className="text-[11px] text-[#94A3B8] border-l-2 border-[#14B8A6] pl-2">
+                          {citation.englishTranslation}
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between pt-1 border-t border-[#222E42]/60 text-[10px] font-mono">
+                        <button
+                          onClick={() =>
+                            jumpToBroadcastMoment(citation.presetId, citation.seekSeconds)
+                          }
+                          className="text-[#22D3EE] hover:underline cursor-pointer"
+                        >
+                          {t.memory.openInLive} →
+                        </button>
+                        <button
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              `[${citation.timestamp}] ${citation.speaker}: "${citation.text}"`
+                            );
+                            showToast(t.memory.toastCitationCopied);
+                          }}
+                          className="text-[#14B8A6] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <CopyIcon size={10} />
+                          <span>{t.memory.copyCitation}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-8 text-center text-xs text-[#94A3B8]">
+                    {t.memory.noResultsTitle}
                   </div>
-                  <div className="w-full bg-[#EAE5D9] h-1.5 rounded-full overflow-hidden">
-                    <div className="bg-[#E6A23C] h-full rounded-full" style={{ width: '32%' }} />
-                  </div>
-                </div>
+                )}
               </div>
             </div>
           </Card>

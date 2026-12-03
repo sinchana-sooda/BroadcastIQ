@@ -23,43 +23,36 @@ export const Card: React.FC<CardProps> = ({
   headerClassName = '',
   bodyClassName = '',
   accentBorder = false,
-  variant = 'light',
+  variant = 'dark',
 }) => {
-  const isDark = variant === 'dark';
+  const isElevated = variant === 'light';
 
-  const containerClasses = isDark
-    ? accentBorder
-      ? 'border-[#167D78]/60 bg-[#101820] text-[#F3F0E8]'
-      : 'border-[#23313E] bg-[#101820] text-[#F3F0E8] hover:border-[#35485B]'
-    : accentBorder
-      ? 'border-[#167D78] bg-[#FFFFFF] text-[#101820] shadow-xs'
-      : 'border-[#D9D4C7] bg-[#FFFFFF] text-[#101820] shadow-xs hover:border-[#C4BCAB]';
+  const containerClasses = accentBorder
+    ? 'border-[#14B8A6]/50 bg-[#101724] text-[#F8FAFC] shadow-lg shadow-black/25'
+    : isElevated
+      ? 'border-[#2A3952] bg-[#131C2D] text-[#F8FAFC] shadow-md shadow-black/20 hover:border-[#3A4D6D]'
+      : 'border-[#222E42] bg-[#101724] text-[#F8FAFC] shadow-md shadow-black/20 hover:border-[#32435E]';
 
-  const headerBgClasses = isDark
-    ? 'border-[#23313E] bg-[#17222B]/90'
-    : 'border-[#D9D4C7] bg-[#FAF8F3]';
-
-  const titleColor = isDark ? 'text-[#F3F0E8]' : 'text-[#101820]';
-  const subtitleColor = isDark ? 'text-[#8E98A0]' : 'text-[#65717D]';
+  const headerBgClasses = 'border-[#222E42] bg-[#161F30]';
 
   return (
     <div
-      className={`border rounded-xl transition-all duration-150 overflow-hidden flex flex-col ${containerClasses} ${className}`}
+      className={`border rounded-xl transition-colors duration-150 overflow-hidden flex flex-col ${containerClasses} ${className}`}
     >
       {(title || actions || badge) && (
         <div
-          className={`px-4 py-2.5 border-b flex items-center justify-between gap-3 ${headerBgClasses} ${headerClassName}`}
+          className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${headerBgClasses} ${headerClassName}`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             {typeof title === 'string' ? (
-              <h3 className={`text-sm font-semibold tracking-tight truncate ${titleColor}`}>
+              <h3 className="text-sm font-semibold tracking-tight text-[#F8FAFC] truncate">
                 {title}
               </h3>
             ) : (
               title
             )}
             {subtitle && (
-              <span className={`text-xs truncate font-normal ${subtitleColor}`}>
+              <span className="text-xs text-[#94A3B8] truncate font-normal hidden sm:inline">
                 {subtitle}
               </span>
             )}

@@ -24,8 +24,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onRefreshConnection,
 }) => {
   return (
-    <div className="min-h-screen h-screen flex flex-col bg-[#F3F0E8] text-[#101820] overflow-hidden font-sans">
-      {/* Top Global Telemetry Bar (48px) - Deep Ink Masthead */}
+    <div className="min-h-screen h-screen flex flex-col bg-[#090E17] text-[#F8FAFC] overflow-hidden font-sans newsroom-surface">
+      {/* Top Global Telemetry & Masthead Bar */}
       <Header
         connectionStatus={connectionStatus}
         isCheckingStatus={isCheckingStatus}
@@ -34,20 +34,20 @@ export const AppShell: React.FC<AppShellProps> = ({
         onSelectModule={onSelectModule}
       />
 
-      {/* Middle Workspace: 60px Nav Rail + Main View Canvas */}
-      <div className="flex-1 flex min-h-0 relative">
+      {/* Middle Workspace: Responsive Navigation Rail + Main Canvas */}
+      <div className="flex-1 flex flex-col sm:flex-row min-h-0 relative">
         <Sidebar
           activeModuleId={activeModule.id}
           onSelectModule={onSelectModule}
         />
 
-        {/* Warm Ivory Editorial Canvas */}
-        <main className="flex-1 overflow-y-auto p-3 lg:p-4 bg-[#F3F0E8] text-[#101820] focus:outline-none">
+        {/* Deep Midnight Navy Broadcast Control Room Canvas */}
+        <main className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 bg-[#090E17] text-[#F8FAFC] focus:outline-none newsroom-surface">
           {children}
         </main>
       </div>
 
-      {/* Bottom Telemetry Strip (28px) */}
+      {/* Bottom Telemetry Strip */}
       <FooterStatus
         connectionStatus={connectionStatus}
         activeModule={activeModule}

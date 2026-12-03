@@ -1,13 +1,16 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { ConnectionStatus } from '../../types/system.ts';
 import { useBroadcastStore } from '../../services/broadcastStore.tsx';
 import { broadcastAudioEngine } from '../../services/audioEngine.ts';
-import { DEMO_FEEDS, type DemoSegment, type DemoFeedPreset } from '../../data/demoFeeds.ts';
+import { DEMO_FEEDS, type DemoSegment } from '../../data/demoFeeds.ts';
+import { useI18n } from '../../i18n/I18nContext.tsx';
+import { BROADCAST_ASR_LANGUAGES, type BroadcastAsrLanguage } from '../../i18n/types.ts';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
 import { Input } from '../common/Input.tsx';
 import { StatusDot } from '../common/StatusDot.tsx';
+import { ConfirmDialog } from '../common/ConfirmDialog.tsx';
 import {
   RadioIcon,
   PlayIcon,
@@ -23,7 +26,6 @@ import {
   MicIcon,
   MicOffIcon,
   CopyIcon,
-  CheckCircle2Icon,
   RotateCcwIcon,
   XIcon,
 } from '../icons/Icons.tsx';
@@ -41,143 +43,56 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
 }) => {
   const {
     liveEvents,
-    addLiveEvent,
     isDemoAudioLoaded,
     activePresetId,
-    setActivePresetId,
-    loadDemoAudioAndTranscript,
-    resetDemoAudio,
+    currentFeed,
+    isPlaying,
+    isMuted,
+    volume,
+    playbackTime,
+    feedDuration,
+    playbackSpeed,
+    isSpeechSynthEnabled,
+    setIsSpeechSynthEnabled,
+    customAudioFileName,
+    isMicIngestActive,
+    interimSpeechText,
+    micStatusError,
+    activeTranscriptSegments,
+    currentSegment,
+    selectPresetFeed,
+    resetSession,
+    togglePlay,
+    seekTo,
+    restartFeed,
+    toggleMute,
+    setVolumeLevel,
+    setPlaybackSpeedLevel,
+    ingestCustomAudioFile,
+    toggleMicrophoneStream,
     sendDispatchToDisplayStudio,
-    setActiveModuleId,
+    openStoryContextForPreset,
+    showToast,
   } = useBroadcastStore();
 
-  // Active Demo Feed definition
-  const currentFeed: DemoFeedPreset = DEMO_FEEDS[activePresetId] || DEMO_FEEDS.transit;
+  const { t, asrLanguage, setAsrLanguage, isSpeechRecognitionSupported } = useI18n();
 
-  // Ingestion & Channel State
-  const [selectedChannel, setSelectedChannel] = useState<string>(currentFeed.channel);
-  const [isMicIngestActive, setIsMicIngestActive] = useState(false);
-  const [customAudioFileName, setCustomAudioFileName] = useState<string | null>(null);
   const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
+  const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
 
-  // Audio Playback & Timecode State
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [volume, setVolume] = useState(0.85);
-  const [playbackTime, setPlaybackTime] = useState(0); // in seconds
-  const [customAudioDuration, setCustomAudioDuration] = useState<number | null>(null);
-  const feedDuration = customAudioDuration ?? (currentFeed.duration || 175);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [isSpeechSynthEnabled, setIsSpeechSynthEnabled] = useState(true);
-
-  // Transcript Filters & Modes
-  const [streamMode, setStreamMode] = useState<'LIVE_STREAM' | 'FULL_RUNDOWN'>('LIVE_STREAM');
+  const [streamMode, setStreamMode] = useState<'LIVE_STREAM' | 'FULL_RUNDOWN'>('FULL_RUNDOWN');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEntityFilter, setSelectedEntityFilter] = useState<string | null>(null);
   const [speakerFilter, setSpeakerFilter] = useState<'ALL' | 'anchor' | 'reporter' | 'guest'>('ALL');
   const [autoScroll, setAutoScroll] = useState(true);
-
-  // Event Stream Filters
+  const [showTranslations, setShowTranslations] = useState(true);
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'BREAKING' | 'ENTITIES' | 'TOPICS'>('ALL');
 
-  // Mic speech recognition state
-  const [micTranscriptSegments, setMicTranscriptSegments] = useState<DemoSegment[]>([]);
-  const [interimSpeechText, setInterimSpeechText] = useState('');
-
-  // UI Toast notification
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Refs
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
-  const speechRecognitionRef = useRef<unknown>(null);
-  const lastSpokenSegmentIdRef = useRef<string | null>(null);
-  const dispatchSeqRef = useRef<number>(100);
+  const dispatchSeqRef = useRef<number>(500);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
-  }, []);
-
-  // Synchronized Playback Ticker
-  useEffect(() => {
-    if (!isPlaying || !isDemoAudioLoaded) return;
-
-    const intervalMs = Math.round(1000 / playbackSpeed);
-    const timer = setInterval(() => {
-      setPlaybackTime((prev) => {
-        if (prev >= feedDuration) {
-          setIsPlaying(false);
-          broadcastAudioEngine.stopAmbientTone();
-          broadcastAudioEngine.stopSpeech();
-          return feedDuration;
-        }
-        return prev + 1;
-      });
-    }, intervalMs);
-
-    return () => clearInterval(timer);
-  }, [isPlaying, isDemoAudioLoaded, feedDuration, playbackSpeed]);
-
-  // Active Segment Calculation
-  const activeSegmentsSource = isMicIngestActive ? micTranscriptSegments : currentFeed.segments;
-
-  const currentSegment = useMemo(() => {
-    return activeSegmentsSource.find(
-      (seg) => playbackTime >= seg.startSeconds && playbackTime <= seg.endSeconds
-    );
-  }, [activeSegmentsSource, playbackTime]);
-
-  // Handle Speech Synthesis & Timed Events on Playback
-  useEffect(() => {
-    if (!isPlaying || !isDemoAudioLoaded || isMicIngestActive) return;
-
-    // 1. Spoken Audio: Trigger when entering a new segment
-    if (
-      currentSegment &&
-      currentSegment.id !== lastSpokenSegmentIdRef.current &&
-      isSpeechSynthEnabled &&
-      !isMuted
-    ) {
-      lastSpokenSegmentIdRef.current = currentSegment.id;
-      broadcastAudioEngine.speakSegment(currentSegment.text, currentSegment.speakerRole);
-    }
-
-    // 2. Timed Events: Check if an event matches the current second
-    const matchingEvent = currentFeed.timedEvents.find(
-      (ev) => ev.timeSeconds === playbackTime
-    );
-    if (matchingEvent) {
-      const alreadyPresent = liveEvents.some(
-        (e) => e.title === matchingEvent.title && e.type === matchingEvent.type
-      );
-      if (!alreadyPresent) {
-        addLiveEvent({
-          type: matchingEvent.type,
-          title: matchingEvent.title,
-          description: matchingEvent.description,
-          source: matchingEvent.source,
-          priority: matchingEvent.priority,
-          sentiment: matchingEvent.sentiment,
-        });
-      }
-    }
-  }, [
-    isPlaying,
-    isDemoAudioLoaded,
-    playbackTime,
-    currentSegment,
-    isSpeechSynthEnabled,
-    isMuted,
-    isMicIngestActive,
-    currentFeed.timedEvents,
-    liveEvents,
-    addLiveEvent,
-  ]);
-
-  // Waveform Canvas Visualizer with Web Audio Analyser
+  // Waveform Canvas Visualizer
   useEffect(() => {
     const canvas = waveformCanvasRef.current;
     if (!canvas) return;
@@ -192,44 +107,43 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const width = canvas.width;
       const height = canvas.height;
-      const barCount = 38;
+      const barCount = 40;
       const barWidth = width / barCount - 2;
 
-      // Try getting real Web Audio frequency data
-      if (isDemoAudioLoaded && isPlaying) {
-        broadcastAudioEngine.getFrequencyData(freqData as unknown as Uint8Array<ArrayBuffer>);
+      if (isDemoAudioLoaded && (isPlaying || isMicIngestActive)) {
+        broadcastAudioEngine.getFrequencyData(
+          freqData as unknown as Uint8Array<ArrayBuffer>,
+          isMicIngestActive
+        );
       }
 
       for (let i = 0; i < barCount; i++) {
         const x = i * (barWidth + 2);
         let normalizedAmp = 0.08;
 
-        if (isPlaying && isDemoAudioLoaded) {
+        if (isDemoAudioLoaded && (isPlaying || isMicIngestActive)) {
           const rawFreq = freqData[i % freqData.length] || 0;
           if (rawFreq > 5) {
-            normalizedAmp = Math.min(1.0, (rawFreq / 255) * 1.5 + 0.15);
+            normalizedAmp = Math.min(1.0, (rawFreq / 255) * 1.55 + 0.14);
           } else {
-            // Calibrated dynamic simulation when speech synthesis is talking
-            const speechPulse = currentSegment ? 0.65 : 0.2;
+            const speechPulse = currentSegment || isMicIngestActive ? 0.65 : 0.22;
             normalizedAmp =
               Math.abs(Math.sin(syntheticPhase + i * 0.32)) * speechPulse + 0.1;
           }
-        } else if (isMicIngestActive) {
-          const rawFreq = freqData[i % freqData.length] || 0;
-          normalizedAmp = Math.min(1.0, (rawFreq / 255) * 2.0 + 0.08);
         }
 
         const barHeight = Math.max(4, normalizedAmp * height);
         const y = (height - barHeight) / 2;
 
-        if (isPlaying && isDemoAudioLoaded) {
-          // Gradient fill
+        if (isMicIngestActive) {
+          ctx.fillStyle = '#EF4444';
+        } else if (isPlaying && isDemoAudioLoaded) {
           const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
-          grad.addColorStop(0, '#00E5FF');
+          grad.addColorStop(0, '#22D3EE');
           grad.addColorStop(1, '#14B8A6');
           ctx.fillStyle = grad;
         } else {
-          ctx.fillStyle = '#1E293B';
+          ctx.fillStyle = '#222E42';
         }
 
         ctx.fillRect(x, y, barWidth, barHeight);
@@ -243,7 +157,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
     return () => cancelAnimationFrame(animationFrameId);
   }, [isPlaying, isDemoAudioLoaded, isMicIngestActive, currentSegment]);
 
-  // Auto-scroll transcript container
+  // Auto-scroll transcript
   useEffect(() => {
     if (autoScroll && transcriptScrollRef.current && currentSegment) {
       const activeEl = transcriptScrollRef.current.querySelector(
@@ -255,274 +169,102 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
     }
   }, [autoScroll, currentSegment]);
 
-  // Audio Playback Controls
-  const togglePlay = () => {
-    if (!isDemoAudioLoaded) {
-      loadDemoAudioAndTranscript();
-    }
+  // Escape closes modal
+  useEffect(() => {
+    if (!isPresetModalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPresetModalOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isPresetModalOpen]);
 
-    const nextPlaying = !isPlaying;
-    setIsPlaying(nextPlaying);
-
-    if (nextPlaying) {
-      broadcastAudioEngine.startAmbientTone();
-      if (customAudioFileName) {
-        broadcastAudioEngine.playCustomAudio();
-      }
-    } else {
-      broadcastAudioEngine.stopAmbientTone();
-      broadcastAudioEngine.stopSpeech();
-      if (customAudioFileName) {
-        broadcastAudioEngine.pauseCustomAudio();
-      }
-    }
-  };
-
-  const toggleMute = () => {
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
-    broadcastAudioEngine.setMuted(nextMuted);
-  };
-
-  const handleVolumeChange = (newVol: number) => {
-    setVolume(newVol);
-    broadcastAudioEngine.setVolume(newVol);
-    if (isMuted && newVol > 0) {
-      setIsMuted(false);
-      broadcastAudioEngine.setMuted(false);
-    }
-  };
-
-  const seekTo = (seconds: number) => {
-    const clamped = Math.max(0, Math.min(feedDuration, seconds));
-    setPlaybackTime(clamped);
-    lastSpokenSegmentIdRef.current = null;
-    broadcastAudioEngine.stopSpeech();
-
-    if (customAudioFileName) {
-      broadcastAudioEngine.seekCustomAudio(clamped);
-    }
-  };
-
-  const restartFeed = () => {
-    seekTo(0);
-    setIsPlaying(true);
-    broadcastAudioEngine.startAmbientTone();
-  };
-
-  // Custom Audio File Ingestion
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      setCustomAudioFileName(file.name);
-      setSelectedChannel(`FILE: ${file.name}`);
-      setIsMicIngestActive(false);
-
-      const duration = await broadcastAudioEngine.loadCustomAudioFile(file);
-      setCustomAudioDuration(Math.round(duration));
-      setPlaybackTime(0);
-      loadDemoAudioAndTranscript();
-      setIsPlaying(true);
-      broadcastAudioEngine.playCustomAudio();
-
-      showToast(`Audio File Ingested: ${file.name} (${Math.round(duration)}s)`);
-    } catch {
-      showToast('Could not load audio file. Supported formats: MP3, WAV, AAC');
-    }
-  };
-
-  // Microphone Live Stream Handler (MIC-01)
-  const toggleMicrophoneStream = async () => {
-    if (isMicIngestActive) {
-      broadcastAudioEngine.stopMicrophone();
-      setIsMicIngestActive(false);
-      if (speechRecognitionRef.current) {
-        (speechRecognitionRef.current as { stop: () => void }).stop();
-      }
-      setSelectedChannel(currentFeed.channel);
-      showToast('Microphone Stream Disconnected');
-      return;
-    }
-
-    try {
-      await broadcastAudioEngine.startMicrophone();
-      setIsMicIngestActive(true);
-      setSelectedChannel('MIC-01: Live Studio Microphone Ingestion');
-      loadDemoAudioAndTranscript();
-      setCustomAudioFileName(null);
-      showToast('Microphone Ingest Active — Speech Engine Diarizing');
-
-      // Attempt Browser Speech Recognition if supported
-      const SpeechRecClass =
-        (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
-          .SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
-
-      if (SpeechRecClass) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const recognition = new (SpeechRecClass as any)();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = 'en-US';
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        recognition.onresult = (event: any) => {
-          let interim = '';
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            const transcript = event.results[i][0].transcript;
-            if (event.results[i].isFinal) {
-              const newSegment: DemoSegment = {
-                id: `mic-${dispatchSeqRef.current++}`,
-                speaker: 'Live Mic Presenter',
-                speakerRole: 'anchor',
-                startSeconds: playbackTime,
-                endSeconds: playbackTime + 8,
-                timestamp: new Date().toTimeString().slice(0, 8),
-                text: transcript.trim(),
-                keywords: ['Live Mic', 'Broadcast Input'],
-                entities: [{ text: 'Live Presenter', type: 'PERSON' }],
-              };
-              setMicTranscriptSegments((prev) => [...prev, newSegment]);
-              addLiveEvent({
-                type: 'dispatch',
-                title: 'Live Presenter Speech Recognized',
-                description: transcript.trim().slice(0, 80),
-                source: 'MIC-01 ASR Stream',
-                priority: 'normal',
-                sentiment: 'Neutral',
-              });
-            } else {
-              interim += transcript;
-            }
-          }
-          setInterimSpeechText(interim);
-        };
-
-        recognition.start();
-        speechRecognitionRef.current = recognition;
-      }
-    } catch {
-      showToast('Microphone permission required for MIC-01 ingestion.');
-      setIsMicIngestActive(false);
-    }
-  };
-
-  // Switching Presets
-  const handleSelectPreset = (presetKey: string) => {
-    setActivePresetId(presetKey);
-    setCustomAudioFileName(null);
-    setCustomAudioDuration(null);
-    setIsMicIngestActive(false);
-    setPlaybackTime(0);
-    setIsPlaying(false);
-    broadcastAudioEngine.stopSpeech();
-    broadcastAudioEngine.stopAmbientTone();
-    broadcastAudioEngine.stopCustomAudio();
-    loadDemoAudioAndTranscript(presetKey);
-    setIsPresetModalOpen(false);
-
-    const preset = DEMO_FEEDS[presetKey];
-    if (preset) {
-      setSelectedChannel(preset.channel);
-      showToast(`Ingesting: ${preset.name}`);
-    }
-  };
-
-  // Formatter for SMPTE Timecode: 00:MM:SS:FF
   const formatTimecode = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
       .toString()
       .padStart(2, '0');
-    const secs = (seconds % 60).toString().padStart(2, '0');
-    const frames = ((seconds * 29.97) % 30).toFixed(0).padStart(2, '0');
+    const secs = Math.floor(seconds % 60)
+      .toString()
+      .padStart(2, '0');
+    const frames = Math.floor((seconds * 25) % 25)
+      .toString()
+      .padStart(2, '0');
     return `00:${mins}:${secs}:${frames}`;
   };
 
-  // Filtered Segments
   const filteredTranscriptSegments = useMemo(() => {
-    return activeSegmentsSource.filter((seg) => {
-      // Stream mode filter: in live stream, hide segments ahead of current playback time
-      if (streamMode === 'LIVE_STREAM' && isDemoAudioLoaded) {
-        if (seg.startSeconds > playbackTime + 2) return false;
+    return activeTranscriptSegments.filter((seg) => {
+      if (streamMode === 'LIVE_STREAM' && isDemoAudioLoaded && !isMicIngestActive) {
+        if (seg.startSeconds > playbackTime + 1) return false;
       }
-
-      // Speaker filter
       if (speakerFilter !== 'ALL' && seg.speakerRole !== speakerFilter) {
         return false;
       }
-
-      // Entity filter
       if (
         selectedEntityFilter &&
         !seg.entities.some((e) => e.text.toLowerCase() === selectedEntityFilter.toLowerCase())
       ) {
         return false;
       }
-
-      // Search query filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesText = seg.text.toLowerCase().includes(q);
+        const matchesTrans = seg.englishTranslation?.toLowerCase().includes(q) ?? false;
         const matchesSpeaker = seg.speaker.toLowerCase().includes(q);
         const matchesKeyword = seg.keywords.some((k) => k.toLowerCase().includes(q));
-        if (!matchesText && !matchesSpeaker && !matchesKeyword) return false;
+        if (!matchesText && !matchesTrans && !matchesSpeaker && !matchesKeyword) return false;
       }
-
       return true;
     });
   }, [
-    activeSegmentsSource,
+    activeTranscriptSegments,
     streamMode,
     isDemoAudioLoaded,
+    isMicIngestActive,
     playbackTime,
     speakerFilter,
     selectedEntityFilter,
     searchQuery,
   ]);
 
-  // Filtered Events
   const filteredEvents = useMemo(() => {
     return liveEvents.filter((ev) => {
       if (activeFilter === 'BREAKING') return ev.type === 'breaking' || ev.priority === 'critical';
       if (activeFilter === 'ENTITIES') return ev.type === 'entity';
-      if (activeFilter === 'TOPICS') return ev.type === 'topic';
+      if (activeFilter === 'TOPICS') return ev.type === 'topic' || ev.type === 'stat';
       return true;
     });
   }, [liveEvents, activeFilter]);
 
-  // Send Segment to Display Studio as Graphic
   const handleSendToGraphic = (seg: DemoSegment) => {
-    sendDispatchToDisplayStudio({
-      id: `disp-${seg.id}-${dispatchSeqRef.current++}`,
-      reporterId: 'rep-live',
-      reporterName: seg.speaker,
-      location: 'Studio Desk / Ingest Feed',
-      timestamp: seg.timestamp,
-      storyTag: currentFeed.shortName,
-      summary: seg.text.slice(0, 52),
-      textUpdate: seg.text,
-      status: 'active',
-    });
-    showToast(`✓ Lower-Third queued in Display Studio for ${seg.speaker}`);
+    sendDispatchToDisplayStudio(
+      {
+        id: `disp-${seg.id}-${dispatchSeqRef.current++}`,
+        reporterId: 'rep-live',
+        reporterName: seg.speaker,
+        location: currentFeed.channel.split(':')[0],
+        timestamp: seg.timestamp,
+        storyId: currentFeed.storyId,
+        storyTag: currentFeed.shortName,
+        summary: seg.text.slice(0, 65),
+        textUpdate: seg.englishTranslation || seg.text,
+        status: 'active',
+        isSimulated: true,
+      },
+      'lower-third',
+      false
+    );
   };
 
-  // Copy Segment text
-  const handleCopySegment = (seg: DemoSegment) => {
-    navigator.clipboard.writeText(`[${seg.timestamp}] ${seg.speaker}: "${seg.text}"`);
-    showToast(`Copied quote from ${seg.speaker} to clipboard`);
-  };
-
-  // Highlight helper for search
   const highlightSearch = (text: string, query: string) => {
     if (!query.trim()) return text;
-    const parts = text.split(new RegExp(`(${query})`, 'gi'));
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
     return (
       <>
         {parts.map((part, i) =>
           part.toLowerCase() === query.toLowerCase() ? (
-            <mark key={i} className="bg-[#14B8A6]/30 text-[#00E5FF] px-0.5 rounded">
+            <mark key={i} className="bg-[#14B8A6]/30 text-[#2DD4BF] px-0.5 rounded">
               {part}
             </mark>
           ) : (
@@ -533,36 +275,49 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
     );
   };
 
+  const selectedAsrMeta =
+    BROADCAST_ASR_LANGUAGES.find((l) => l.code === asrLanguage) || BROADCAST_ASR_LANGUAGES[0];
+
   return (
-    <div className="space-y-4 max-w-7xl mx-auto select-none relative">
-      {/* Toast Notification Banner */}
-      {toastMessage && (
-        <div className="fixed top-14 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#131A26] border border-[#14B8A6] text-[#F8FAFC] shadow-2xl text-xs font-medium animate-in fade-in slide-in-from-top-2">
-          <CheckCircle2Icon size={16} className="text-[#00E5FF]" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+    <div className="space-y-4 max-w-[1560px] mx-auto relative">
+      {/* Confirm Reset Dialog */}
+      <ConfirmDialog
+        isOpen={isConfirmResetOpen}
+        title={t.app.confirmTitle}
+        description={t.app.confirmResetBody}
+        confirmLabel={t.live.resetSession}
+        cancelLabel={t.app.confirmCancel}
+        variant="warning"
+        onConfirm={() => {
+          resetSession();
+          setIsConfirmResetOpen(false);
+        }}
+        onCancel={() => setIsConfirmResetOpen(false)}
+      />
 
       {/* Preset Feeds Modal */}
       {isPresetModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
           onClick={() => setIsPresetModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg bg-[#131A26] border border-[#1E293B] rounded-2xl p-5 space-y-4 shadow-2xl animate-in zoom-in-95 duration-150"
+            className="w-full max-w-xl bg-[#101724] border border-[#32435E] rounded-2xl p-5 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#1E293B] pb-3">
+            <div className="flex items-center justify-between border-b border-[#222E42] pb-3">
               <div className="flex items-center gap-2">
-                <SparklesIcon size={18} className="text-[#00E5FF]" />
+                <SparklesIcon size={18} className="text-[#14B8A6]" />
                 <h3 className="text-sm font-semibold text-[#F8FAFC]">
-                  Select Newsroom Broadcast Preset Feed
+                  {t.live.presetFeeds} ({t.app.demoDataNotice})
                 </h3>
               </div>
               <button
                 onClick={() => setIsPresetModalOpen(false)}
                 className="text-[#94A3B8] hover:text-[#F8FAFC] p-1 rounded cursor-pointer"
+                aria-label={t.app.close}
               >
                 <XIcon size={16} />
               </button>
@@ -570,36 +325,39 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
 
             <div className="space-y-2.5">
               {Object.values(DEMO_FEEDS).map((preset) => {
-                const isSelected = activePresetId === preset.id && !customAudioFileName && !isMicIngestActive;
+                const isSelected =
+                  activePresetId === preset.id && !customAudioFileName && !isMicIngestActive;
                 return (
-                  <div
+                  <button
                     key={preset.id}
-                    onClick={() => handleSelectPreset(preset.id)}
-                    className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                    onClick={() => {
+                      selectPresetFeed(preset.id, true);
+                      setIsPresetModalOpen(false);
+                    }}
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-[#172033] border-[#14B8A6] ring-1 ring-[#14B8A6]/40'
-                        : 'bg-[#172033]/60 border-[#1E293B] hover:border-[#334155]'
+                        ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/40'
+                        : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
                     }`}
                   >
-                    <div className="flex items-center justify-between pb-1">
-                      <span className="text-sm font-semibold text-[#F8FAFC]">
-                        {preset.name}
-                      </span>
-                      <span className="font-mono text-xs text-[#00E5FF]">
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <span className="text-sm font-semibold text-[#F8FAFC]">{preset.name}</span>
+                      <Badge variant="teal" size="sm">
+                        {preset.primaryLanguage}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[#94A3B8] line-clamp-2">{preset.description}</p>
+                    <div className="flex items-center gap-2 mt-2 pt-2 border-t border-[#222E42] text-[11px] text-[#64748B] font-mono">
+                      <span>{preset.channel.split(':')[0]}</span>
+                      <span>•</span>
+                      <span>{preset.segments.length} {t.live.segmentsCount}</span>
+                      <span>•</span>
+                      <span>{preset.timedEvents.length} {t.live.timedEventsCount}</span>
+                      <span className="ml-auto text-[#14B8A6]">
                         {Math.floor(preset.duration / 60)}m {preset.duration % 60}s
                       </span>
                     </div>
-                    <p className="text-xs text-[#94A3B8] line-clamp-2">
-                      {preset.description}
-                    </p>
-                    <div className="flex items-center gap-2 mt-2 pt-2 border-t border-[#1E293B]/60 text-[11px] text-[#64748B] font-mono">
-                      <span>Channel: {preset.channel.split(':')[0]}</span>
-                      <span>•</span>
-                      <span>{preset.segments.length} Diarized Segments</span>
-                      <span>•</span>
-                      <span>{preset.timedEvents.length} Timed Events</span>
-                    </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -608,299 +366,288 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
       )}
 
       {/* Editorial Ingest Control Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 bg-[#131A26] border border-[#1E293B] rounded-xl shadow-xs">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-4 py-3 bg-[#101724] border border-[#222E42] rounded-xl shadow-md">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <RadioIcon size={18} className="text-[#00E5FF]" />
-            <span className="text-sm font-semibold text-[#F8FAFC]">Live Ingest Stream</span>
+            <RadioIcon size={17} className="text-[#14B8A6]" />
+            <span className="text-sm font-semibold text-[#F8FAFC]">{t.live.title}</span>
           </div>
 
-          {/* Ingest Channel Selector */}
           <select
-            value={selectedChannel}
-            onChange={(e) => {
-              const val = e.target.value;
-              setSelectedChannel(val);
-              if (val.startsWith('SDI-01')) handleSelectPreset('transit');
-              else if (val.startsWith('SRT-01')) handleSelectPreset('flood');
-              else if (val.startsWith('SDI-02')) handleSelectPreset('energy');
-              else if (val.startsWith('MIC-01')) void toggleMicrophoneStream();
-            }}
-            className="bg-[#172033] text-xs text-[#F8FAFC] border border-[#1E293B] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#14B8A6] cursor-pointer"
+            aria-label={t.live.sourceChannel}
+            value={activePresetId}
+            onChange={(e) => selectPresetFeed(e.target.value, false)}
+            className="bg-[#0B111C] text-xs text-[#F8FAFC] border border-[#222E42] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#14B8A6] cursor-pointer max-w-xs sm:max-w-sm"
           >
-            <option value="SDI-01: Main Broadcast Feed (1080p59.94)">
-              SDI-01: Main Broadcast (Transit Modernization)
-            </option>
-            <option value="SRT-01: Remote Live Feed Link (Low-Latency)">
-              SRT-01: Remote Feed (Flash Flood Emergency)
-            </option>
-            <option value="SDI-02: Studio Floor Mic Return (Clean Audio)">
-              SDI-02: Studio Desk (Clean Energy Storage)
-            </option>
-            <option value="MIC-01: Live Studio Microphone Ingestion">
-              MIC-01: Live Presenter Microphone Ingest
-            </option>
-            {customAudioFileName && (
-              <option value={`FILE: ${customAudioFileName}`}>
-                FILE: {customAudioFileName}
+            {Object.values(DEMO_FEEDS).map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.channel} — {preset.shortName} ({preset.primaryLanguage})
               </option>
-            )}
+            ))}
           </select>
 
-          {/* Status Badges */}
-          {isDemoAudioLoaded ? (
+          {/* Broadcast Speech / ASR Language Selector */}
+          <div
+            className="flex items-center gap-1.5 bg-[#0B111C] border border-[#222E42] rounded-lg px-2.5 py-1 text-xs"
+            title={selectedAsrMeta.note}
+          >
+            <span className="text-[10px] font-mono text-[#64748B] uppercase">
+              {t.live.asrLangTitle}:
+            </span>
+            <select
+              aria-label={t.live.asrLangTitle}
+              value={asrLanguage}
+              onChange={(e) => setAsrLanguage(e.target.value as BroadcastAsrLanguage)}
+              className="bg-transparent text-xs text-[#14B8A6] font-semibold outline-none cursor-pointer"
+            >
+              {BROADCAST_ASR_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} className="bg-[#101724] text-[#F8FAFC]">
+                  {l.nativeLabel} — {l.code}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {isMicIngestActive ? (
+            <Badge variant="alert" size="sm">
+              <StatusDot status="alert" size="sm" pulse />
+              MIC-01 ({asrLanguage})
+            </Badge>
+          ) : customAudioFileName ? (
             <Badge variant="cyan" size="sm">
               <StatusDot status="cyan" size="sm" pulse={isPlaying} />
-              {isMicIngestActive
-                ? 'MIC STREAM ACTIVE'
-                : customAudioFileName
-                ? 'CUSTOM AUDIO LOADED'
-                : 'DEMO INGEST ACTIVE'}
+              AUDIO FILE
+            </Badge>
+          ) : isDemoAudioLoaded ? (
+            <Badge variant="saffron" size="sm">
+              <StatusDot status="warning" size="sm" pulse={isPlaying} />
+              {t.live.demoFeedBadge}
             </Badge>
           ) : (
             <Badge variant="neutral" size="sm">
               <StatusDot status="disconnected" size="sm" pulse={false} />
-              FEED STANDBY
+              {t.live.standby}
             </Badge>
           )}
-
-          <Badge
-            variant={
-              connectionStatus === 'connected'
-                ? 'approved'
-                : connectionStatus === 'connecting'
-                ? 'warning'
-                : connectionStatus === 'error'
-                ? 'critical'
-                : 'neutral'
-            }
-            size="sm"
-            title="FastAPI Backend Socket Link"
-          >
-            <StatusDot
-              status={
-                connectionStatus === 'connected'
-                  ? 'approved'
-                  : connectionStatus === 'connecting'
-                  ? 'warning'
-                  : connectionStatus === 'error'
-                  ? 'critical'
-                  : 'disconnected'
-              }
-              size="sm"
-              pulse={connectionStatus === 'connecting'}
-            />
-            API: {connectionStatus.toUpperCase()}
-          </Badge>
         </div>
 
-        {/* Demo Ingest Actions & Intake */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Preset Selector Button */}
           <Button
             variant="primary"
             size="sm"
             onClick={() => setIsPresetModalOpen(true)}
             icon={<SparklesIcon size={13} />}
           >
-            Preset Feeds
+            {t.live.presetFeeds}
           </Button>
 
-          {/* Microphone Ingest Button */}
           <Button
-            variant={isMicIngestActive ? 'primary' : 'secondary'}
+            variant={isMicIngestActive ? 'alert' : 'secondary'}
             size="sm"
-            onClick={toggleMicrophoneStream}
+            onClick={() => void toggleMicrophoneStream()}
             icon={isMicIngestActive ? <MicOffIcon size={13} /> : <MicIcon size={13} />}
           >
-            {isMicIngestActive ? 'Stop Mic' : 'Live Mic Ingest'}
+            {isMicIngestActive ? t.live.stopMic : t.live.liveMicIngest}
           </Button>
 
-          {/* Upload Custom Audio File */}
-          <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#172033] text-[#F8FAFC] border border-[#1E293B] hover:bg-[#1E293B] transition-colors">
-            <UploadIcon size={13} />
-            <span>Upload Audio</span>
+          <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#161F30] text-[#F8FAFC] border border-[#222E42] hover:bg-[#1E2A40] transition-colors font-medium">
+            <UploadIcon size={13} className="text-[#14B8A6]" />
+            <span>{t.live.uploadAudio}</span>
             <input
               type="file"
               accept="audio/*"
-              onChange={handleFileUpload}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void ingestCustomAudioFile(file);
+                e.target.value = '';
+              }}
               className="hidden"
             />
           </label>
 
-          {isDemoAudioLoaded && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                resetDemoAudio();
-                setIsPlaying(false);
-                broadcastAudioEngine.stopAmbientTone();
-                broadcastAudioEngine.stopSpeech();
-                broadcastAudioEngine.stopCustomAudio();
-                setCustomAudioFileName(null);
-                setCustomAudioDuration(null);
-                setIsMicIngestActive(false);
-                setPlaybackTime(0);
-                showToast('Feed Unloaded — Restored to Standby');
-              }}
-              icon={<RotateCcwIcon size={12} />}
-            >
-              Standby
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsConfirmResetOpen(true)}
+            icon={<RotateCcwIcon size={12} />}
+          >
+            {t.live.resetSession}
+          </Button>
 
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             onClick={onRefreshConnection}
             isLoading={isCheckingStatus}
             icon={<RefreshCwIcon size={12} />}
-            title="Check FastAPI Ingest Socket"
           >
-            Probe API
+            {connectionStatus === 'connected' ? t.app.apiLive : t.app.probeApi}
           </Button>
         </div>
       </div>
 
-      {/* Main Command Center Grid: Primary Stage (7 cols) & Live Event Stream (5 cols) */}
+      {/* Main Grid: Primary Monitor & Transcript (7 cols) | Live Event Stream (5 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* A. PRIMARY STAGE (7 of 12 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          {/* Live Video / Audio Monitor Card */}
           <Card
-            title="Program Audio / Video Monitor"
+            accentBorder={isPlaying || isMicIngestActive}
+            title={t.live.monitorTitle}
             subtitle={
               isMicIngestActive
-                ? 'MIC-01 Real-Time Presenter Input'
+                ? `MIC-01 (${asrLanguage})`
                 : customAudioFileName || currentFeed.name
             }
             badge={
-              <span className="font-mono text-xs text-[#00E5FF] px-2 py-0.5 rounded bg-[#172033] border border-[#1E293B]">
+              <span className="font-mono text-xs text-[#22D3EE] px-2 py-0.5 rounded bg-[#0B111C] border border-[#222E42]">
                 {formatTimecode(playbackTime)}
               </span>
             }
           >
             <div className="space-y-3">
-              {/* Monitor Screen Frame */}
-              <div className="relative aspect-video w-full bg-[#0B0F17] border border-[#1E293B] rounded-lg overflow-hidden flex flex-col justify-between p-3.5">
-                {/* On-air bug & Broadcast Telemetry */}
+              {/* Monitor Screen */}
+              <div className="relative aspect-video w-full bg-[#070B12] border border-[#222E42] rounded-xl overflow-hidden flex flex-col justify-between p-3.5">
                 <div className="flex items-center justify-between text-[11px] font-mono">
-                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/60 border border-[#1E293B] text-[#F8FAFC]">
+                  <div
+                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded border ${
+                      isPlaying || isMicIngestActive
+                        ? 'bg-[#DC2626] border-[#EF4444] text-white font-bold'
+                        : 'bg-[#0B111C] border-[#222E42] text-[#94A3B8]'
+                    }`}
+                  >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        isPlaying || isMicIngestActive
-                          ? 'bg-[#EF4444] animate-pulse'
-                          : 'bg-[#64748B]'
+                        isPlaying || isMicIngestActive ? 'bg-white animate-pulse' : 'bg-[#64748B]'
                       }`}
                     />
-                    <span>{isPlaying || isMicIngestActive ? 'ON AIR' : 'STANDBY'}</span>
+                    <span>{isPlaying || isMicIngestActive ? t.live.onAir : t.live.standby}</span>
                   </div>
-                  <div className="flex items-center gap-2 px-2 py-0.5 rounded bg-black/60 text-[#94A3B8]">
-                    <span>48.0 kHz / 24-bit PCM</span>
+
+                  <div className="flex items-center gap-2 px-2.5 py-0.5 rounded bg-[#0B111C]/90 border border-[#222E42] text-[#94A3B8]">
+                    <span>{selectedAsrMeta.code}</span>
                     <span>•</span>
-                    <span className="text-[#00E5FF]">
-                      LATENCY: {isMicIngestActive ? '12ms' : isPlaying ? '18ms' : '0ms'}
+                    <span className="text-[#14B8A6]">
+                      {customAudioFileName
+                        ? 'LOCAL FILE'
+                        : isMicIngestActive
+                          ? 'MIC STREAM'
+                          : 'DEMO FEED'}
                     </span>
                   </div>
                 </div>
 
-                {/* Simulated Anchor Screen / Waveform Center */}
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-3">
+                {/* Waveform Stage */}
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-2">
                   {isDemoAudioLoaded ? (
-                    <div className="space-y-2.5 w-full max-w-sm flex flex-col items-center">
+                    <div className="space-y-2.5 w-full max-w-md flex flex-col items-center">
                       <canvas
                         ref={waveformCanvasRef}
-                        width={320}
-                        height={52}
-                        className="rounded"
+                        width={340}
+                        height={54}
+                        className="rounded max-w-full"
                       />
-                      <div className="flex items-center gap-2 text-xs font-mono">
-                        <span className="text-[#14B8A6]">
-                          SPEECH EXTRACTION: DIARIZATION ACTIVE
-                        </span>
-                        {currentSegment && (
-                          <span className="px-2 py-0.5 rounded bg-[#172033] border border-[#1E293B] text-[#00E5FF]">
-                            {currentSegment.speaker} ({currentSegment.speakerRole})
+                      <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
+                        {isMicIngestActive ? (
+                          <span className="text-[#EF4444]">
+                            MIC STREAM ACTIVE ({asrLanguage})
+                          </span>
+                        ) : currentSegment ? (
+                          <>
+                            <span className="px-2.5 py-0.5 rounded bg-[#161F30] border border-[#222E42] text-[#14B8A6] font-semibold">
+                              {currentSegment.speaker} ({currentSegment.speakerRole})
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#0B111C] border border-[#222E42] text-[#CBD5E1]">
+                              {currentSegment.originalLanguage}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-[#94A3B8]">
+                            {customAudioFileName || 'Press Play to start bulletin'}
                           </span>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="text-center space-y-2">
-                      <RadioIcon size={32} className="mx-auto text-[#64748B]" />
-                      <p className="text-xs text-[#94A3B8]">
-                        Awaiting broadcast feed. Click "Preset Feeds" or "Upload Audio" to ingest.
-                      </p>
+                    <div className="text-center space-y-2.5">
+                      <RadioIcon size={30} className="mx-auto text-[#64748B]" />
+                      <p className="text-xs text-[#94A3B8] max-w-sm">{t.live.awaitingFeed}</p>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => selectPresetFeed(activePresetId, true)}
+                        icon={<PlayIcon size={12} />}
+                      >
+                        {t.live.loadDemoFeedCta}
+                      </Button>
                     </div>
                   )}
                 </div>
 
-                {/* Audio Scrub Bar & Player Controls */}
-                <div className="space-y-2 bg-black/75 p-2.5 rounded-lg border border-[#1E293B]/70">
+                {/* Audio Scrub & Playback Bar */}
+                <div className="space-y-2 bg-[#0B111C]/90 p-2.5 rounded-lg border border-[#222E42]">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-[#94A3B8]">
+                    <span className="font-mono text-[11px] text-[#94A3B8] tabular-nums">
                       {formatTimecode(playbackTime)}
                     </span>
                     <input
                       type="range"
+                      aria-label={t.live.scrubBar}
                       min="0"
                       max={feedDuration}
                       value={playbackTime}
                       onChange={(e) => seekTo(Number(e.target.value))}
                       disabled={!isDemoAudioLoaded || isMicIngestActive}
-                      className="w-full accent-[#00E5FF] cursor-pointer h-1.5"
+                      className="w-full accent-[#14B8A6] cursor-pointer h-1.5"
                     />
-                    <span className="font-mono text-[11px] text-[#64748B]">
+                    <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
                       {formatTimecode(feedDuration)}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between text-xs text-[#94A3B8] gap-2">
-                    {/* Left Playback Buttons */}
                     <div className="flex items-center gap-2">
                       <button
                         onClick={togglePlay}
-                        className="p-1.5 text-[#F8FAFC] hover:text-[#00E5FF] rounded bg-[#172033] border border-[#1E293B] cursor-pointer"
-                        title={isPlaying ? 'Pause' : 'Play'}
+                        disabled={isMicIngestActive}
+                        className="p-1.5 text-[#090E17] bg-[#14B8A6] hover:bg-[#2DD4BF] rounded cursor-pointer disabled:opacity-40"
+                        title={isPlaying ? t.live.pause : t.live.play}
+                        aria-label={isPlaying ? t.live.pause : t.live.play}
                       >
                         {isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
                       </button>
 
                       <button
                         onClick={restartFeed}
-                        className="p-1.5 text-[#94A3B8] hover:text-[#F8FAFC] rounded bg-[#172033] border border-[#1E293B] cursor-pointer"
-                        title="Restart from Beginning"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="p-1.5 text-[#CBD5E1] hover:text-white rounded bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
+                        title={t.live.restart}
                       >
                         <RotateCcwIcon size={13} />
                       </button>
 
                       <button
                         onClick={() => seekTo(playbackTime - 10)}
-                        className="px-2 py-1 text-[11px] font-mono text-[#94A3B8] hover:text-[#F8FAFC] rounded bg-[#172033] border border-[#1E293B] cursor-pointer"
-                        title="Rewind 10 Seconds"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="px-2 py-1 text-[11px] font-mono text-[#CBD5E1] hover:text-white rounded bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
                       >
                         -10s
                       </button>
-
                       <button
                         onClick={() => seekTo(playbackTime + 10)}
-                        className="px-2 py-1 text-[11px] font-mono text-[#94A3B8] hover:text-[#F8FAFC] rounded bg-[#172033] border border-[#1E293B] cursor-pointer"
-                        title="Forward 10 Seconds"
+                        disabled={!isDemoAudioLoaded || isMicIngestActive}
+                        className="px-2 py-1 text-[11px] font-mono text-[#CBD5E1] hover:text-white rounded bg-[#161F30] border border-[#222E42] cursor-pointer disabled:opacity-40"
                       >
                         +10s
                       </button>
 
-                      {/* Speed selector */}
-                      <div className="flex items-center gap-1 font-mono text-[11px] text-[#94A3B8]">
+                      <div className="flex items-center gap-1 font-mono text-[11px]">
                         {[1, 1.25, 1.5].map((speed) => (
                           <button
                             key={speed}
-                            onClick={() => setPlaybackSpeed(speed)}
+                            onClick={() => setPlaybackSpeedLevel(speed)}
                             className={`px-1.5 py-0.5 rounded cursor-pointer ${
                               playbackSpeed === speed
-                                ? 'bg-[#14B8A6] text-[#0B0F17] font-bold'
-                                : 'hover:bg-[#1E293B]'
+                                ? 'bg-[#14B8A6] text-[#090E17] font-bold'
+                                : 'hover:bg-[#161F30]'
                             }`}
                           >
                             {speed}x
@@ -909,9 +656,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Right Audio Output Controls */}
                     <div className="flex items-center gap-3">
-                      {/* Speech Synth Voice Toggle */}
                       <button
                         onClick={() => {
                           const next = !isSpeechSynthEnabled;
@@ -920,96 +665,124 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                         }}
                         className={`text-[11px] px-2 py-0.5 rounded font-mono border transition-colors cursor-pointer ${
                           isSpeechSynthEnabled
-                            ? 'bg-[#14B8A6]/20 text-[#00E5FF] border-[#14B8A6]/40'
-                            : 'bg-[#172033] text-[#64748B] border-[#1E293B]'
+                            ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                            : 'bg-[#161F30] text-[#94A3B8] border-[#222E42]'
                         }`}
-                        title="Toggle Voice Audio Reading"
                       >
-                        🔊 Voice Audio: {isSpeechSynthEnabled ? 'ON' : 'OFF'}
+                        {isSpeechSynthEnabled ? t.live.voiceReadbackOn : t.live.voiceReadbackOff}
                       </button>
 
-                      {/* Volume / Mute Slider */}
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={toggleMute}
-                          className="p-1 text-[#F8FAFC] hover:text-[#00E5FF] cursor-pointer"
-                          title={isMuted ? 'Unmute' : 'Mute'}
+                          className="p-1 text-[#F8FAFC] hover:text-[#14B8A6] cursor-pointer"
+                          aria-label={t.live.toggleMute}
                         >
                           {isMuted ? <VolumeXIcon size={14} /> : <Volume2Icon size={14} />}
                         </button>
                         <input
                           type="range"
+                          aria-label={t.live.volume}
                           min="0"
                           max="1"
                           step="0.05"
                           value={isMuted ? 0 : volume}
-                          onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                          className="w-16 accent-[#00E5FF] cursor-pointer h-1"
+                          onChange={(e) => setVolumeLevel(Number(e.target.value))}
+                          className="w-16 accent-[#14B8A6] cursor-pointer h-1"
                         />
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* Honest Technical Capability Notice */}
+              <div className="px-3 py-2 rounded-lg bg-[#0B111C] border border-[#222E42] text-[11px] text-[#94A3B8] flex items-center justify-between gap-2">
+                <span>{selectedAsrMeta.note}</span>
+                {!isSpeechRecognitionSupported && (
+                  <Badge variant="warning" size="sm">
+                    Web Speech API N/A
+                  </Badge>
+                )}
+              </div>
+              {micStatusError && (
+                <div className="px-3 py-2 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/40 text-xs text-[#FBBF24]">
+                  {micStatusError}
+                </div>
+              )}
+              {customAudioFileName && (
+                <div className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#CBD5E1]">
+                  {t.live.customAudioNotice}
+                </div>
+              )}
             </div>
           </Card>
 
-          {/* Real-time Scrolling Transcript Container */}
+          {/* Real-Time Speech Transcript Card */}
           <Card
-            title="Real-Time Speech Transcript"
+            title={t.live.transcriptTitle}
             subtitle={
               isMicIngestActive
-                ? 'MIC-01 Speech-To-Text Ingest'
-                : isDemoAudioLoaded
-                ? 'Whisper Diarized Live Stream'
-                : 'Awaiting Speech Stream'
+                ? `MIC-01 Live Stream (${asrLanguage})`
+                : customAudioFileName
+                  ? 'Local Audio Mode'
+                  : currentFeed.shortName
             }
             actions={
-              <div className="flex items-center gap-2">
-                {/* Mode toggle */}
-                <div className="flex items-center p-0.5 rounded-lg bg-[#172033] border border-[#1E293B] text-[11px] font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center p-0.5 rounded-lg bg-[#0B111C] border border-[#222E42] text-[11px]">
                   <button
                     onClick={() => setStreamMode('LIVE_STREAM')}
-                    className={`px-2 py-1 rounded cursor-pointer ${
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
                       streamMode === 'LIVE_STREAM'
-                        ? 'bg-[#14B8A6] text-[#0B0F17] font-semibold'
-                        : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-semibold'
+                        : 'text-[#94A3B8] hover:text-white'
                     }`}
                   >
-                    Live Ingest
+                    {t.live.liveStreamMode}
                   </button>
                   <button
                     onClick={() => setStreamMode('FULL_RUNDOWN')}
-                    className={`px-2 py-1 rounded cursor-pointer ${
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
                       streamMode === 'FULL_RUNDOWN'
-                        ? 'bg-[#14B8A6] text-[#0B0F17] font-semibold'
-                        : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-semibold'
+                        : 'text-[#94A3B8] hover:text-white'
                     }`}
                   >
-                    Full Rundown
+                    {t.live.fullRundownMode}
                   </button>
                 </div>
 
-                {/* Auto Scroll toggle */}
                 <button
-                  onClick={() => setAutoScroll(!autoScroll)}
-                  className={`text-xs px-2 py-1 rounded-md font-mono transition-colors cursor-pointer ${
-                    autoScroll
-                      ? 'bg-[#14B8A6]/20 text-[#00E5FF] border border-[#14B8A6]/30'
-                      : 'text-[#94A3B8] hover:bg-[#172033]'
+                  onClick={() => setShowTranslations((p) => !p)}
+                  className={`text-[11px] px-2 py-1 rounded-md border cursor-pointer ${
+                    showTranslations
+                      ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                      : 'text-[#94A3B8] border-[#222E42]'
                   }`}
                 >
-                  AUTO-SCROLL: {autoScroll ? 'ON' : 'OFF'}
+                  {t.live.showTranslationToggle}
+                </button>
+
+                <button
+                  onClick={() => setAutoScroll(!autoScroll)}
+                  className={`text-[11px] px-2 py-1 rounded-md font-mono border cursor-pointer ${
+                    autoScroll
+                      ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                      : 'text-[#94A3B8] border-[#222E42]'
+                  }`}
+                >
+                  {autoScroll ? t.live.autoScrollOn : t.live.autoScrollOff}
                 </button>
               </div>
             }
           >
             <div className="space-y-3">
-              {/* Search & Speaker Filter Toolbar */}
+              {/* Search & Speaker Filter */}
               <div className="flex flex-col sm:flex-row items-center gap-2">
                 <div className="flex-1 w-full">
                   <Input
-                    placeholder="Search transcript, speakers or keywords..."
+                    placeholder={t.live.searchTranscriptPlaceholder}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     leftIcon={<SearchIcon size={14} />}
@@ -1017,56 +790,53 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 text-[11px] font-mono shrink-0">
-                  <span className="text-[#64748B]">Speaker:</span>
                   {(['ALL', 'anchor', 'reporter', 'guest'] as const).map((role) => (
                     <button
                       key={role}
                       onClick={() => setSpeakerFilter(role)}
                       className={`px-2 py-1 rounded cursor-pointer uppercase ${
                         speakerFilter === role
-                          ? 'bg-[#172033] text-[#00E5FF] border border-[#1E293B]'
-                          : 'text-[#94A3B8] hover:bg-[#172033]'
+                          ? 'bg-[#14B8A6] text-[#090E17] font-bold'
+                          : 'bg-[#0B111C] text-[#94A3B8] border border-[#222E42] hover:text-white'
                       }`}
                     >
-                      {role}
+                      {role === 'ALL'
+                        ? t.live.allSpeakers
+                        : role === 'anchor'
+                          ? t.live.speakerAnchor
+                          : role === 'reporter'
+                            ? t.live.speakerReporter
+                            : t.live.speakerGuest}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Active Entity Filter Tag */}
               {selectedEntityFilter && (
-                <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#172033] border border-[#14B8A6]/40 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[#94A3B8]">Filtering Entity:</span>
-                    <span className="font-mono text-[#00E5FF] font-semibold">
-                      {selectedEntityFilter}
-                    </span>
-                  </div>
+                <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0B111C] border border-[#F59E0B]/40 text-xs">
+                  <span className="text-[#FBBF24] font-mono">{t.live.entityPrefix}: {selectedEntityFilter}</span>
                   <button
                     onClick={() => setSelectedEntityFilter(null)}
-                    className="text-[#94A3B8] hover:text-[#EF4444] text-[11px] font-mono cursor-pointer"
+                    className="text-[#94A3B8] hover:text-white text-xs cursor-pointer"
                   >
-                    Clear Filter ✕
+                    {t.live.clearFilter} ✕
                   </button>
                 </div>
               )}
 
-              {/* Interim Speech Token Indicator (For Live Ingestion) */}
               {isMicIngestActive && interimSpeechText && (
-                <div className="p-3 rounded-xl bg-[#172033]/80 border border-[#00E5FF]/40 text-xs animate-pulse">
-                  <div className="flex items-center gap-2 text-[#00E5FF] font-mono mb-1">
-                    <span className="w-2 h-2 rounded-full bg-[#00E5FF] animate-ping" />
-                    <span>ASR STREAMING INTERIM SPEECH...</span>
+                <div className="p-3 rounded-xl bg-[#0B111C] border border-[#EF4444]/50 text-xs">
+                  <div className="flex items-center gap-2 text-[#EF4444] font-mono mb-1">
+                    <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-ping" />
+                    <span>LIVE MIC ASR ({asrLanguage})...</span>
                   </div>
                   <p className="text-[#F8FAFC] italic">"{interimSpeechText}"</p>
                 </div>
               )}
 
-              {/* Transcript Scroll Area */}
               <div
                 ref={transcriptScrollRef}
-                className="h-80 overflow-y-auto space-y-2.5 pr-1 font-sans text-sm"
+                className="h-80 overflow-y-auto space-y-2.5 pr-1 text-sm select-text"
               >
                 {isDemoAudioLoaded ? (
                   filteredTranscriptSegments.length > 0 ? (
@@ -1078,23 +848,22 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                         <div
                           key={seg.id}
                           data-segment-id={seg.id}
-                          onClick={() => seekTo(seg.startSeconds)}
-                          className={`p-3.5 rounded-xl border transition-all cursor-pointer relative ${
+                          onClick={() => !isMicIngestActive && seekTo(seg.startSeconds)}
+                          className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
                             isCurrent
-                              ? 'bg-[#172033] border-[#00E5FF] ring-1 ring-[#00E5FF]/40 shadow-lg'
-                              : 'bg-[#131A26] border-[#1E293B] hover:border-[#334155]'
+                              ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/40 shadow-lg'
+                              : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
                           }`}
                         >
-                          {/* Segment Header */}
-                          <div className="flex items-center justify-between text-xs pb-1.5 mb-1.5 border-b border-[#1E293B]/70">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pb-1.5 mb-1.5 border-b border-[#222E42]/80">
                             <div className="flex items-center gap-2">
                               <span
-                                className={`px-2 py-0.5 rounded font-medium text-[11px] ${
+                                className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
                                   seg.speakerRole === 'anchor'
-                                    ? 'bg-[#14B8A6]/15 text-[#14B8A6]'
+                                    ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
                                     : seg.speakerRole === 'reporter'
-                                    ? 'bg-[#00E5FF]/15 text-[#00E5FF]'
-                                    : 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                                      ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
+                                      : 'bg-[#22D3EE]/15 text-[#22D3EE]'
                                 }`}
                               >
                                 {seg.speaker}
@@ -1102,47 +871,57 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                               <span className="text-[#64748B] text-[11px] font-mono">
                                 {seg.timestamp}
                               </span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#101724] border border-[#222E42] text-[#94A3B8]">
+                                {seg.originalLanguage}
+                              </span>
                               {isCurrent && (
-                                <Badge variant="cyan" size="sm">
-                                  <StatusDot status="cyan" size="sm" pulse />
-                                  ON AIR NOW
+                                <Badge variant="alert" size="sm">
+                                  <StatusDot status="alert" size="sm" pulse />
+                                  {t.live.onAir}
                                 </Badge>
                               )}
                             </div>
 
-                            {/* Action Buttons: To Graphic, Copy */}
                             <div className="flex items-center gap-1.5">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleSendToGraphic(seg);
                                 }}
-                                className="text-[11px] text-[#94A3B8] hover:text-[#00E5FF] px-2 py-1 rounded bg-[#0B0F17] border border-[#1E293B] hover:border-[#00E5FF]/40 flex items-center gap-1 cursor-pointer"
-                                title="Create Lower-Third in Display Studio"
+                                className="text-[11px] text-[#CBD5E1] hover:text-[#14B8A6] px-2 py-1 rounded bg-[#101724] border border-[#222E42] flex items-center gap-1 cursor-pointer"
                               >
                                 <TvIcon size={12} />
-                                <span>To Graphic</span>
+                                <span>{t.live.toGraphic}</span>
                               </button>
-
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleCopySegment(seg);
+                                  void navigator.clipboard.writeText(
+                                    `[${seg.timestamp}] ${seg.speaker}: ${seg.text}`
+                                  );
+                                  showToast(t.live.toastQuoteCopied);
                                 }}
-                                className="p-1 text-[#94A3B8] hover:text-[#F8FAFC] rounded bg-[#0B0F17] border border-[#1E293B] cursor-pointer"
-                                title="Copy Quote"
+                                className="p-1 text-[#94A3B8] hover:text-white rounded bg-[#101724] border border-[#222E42] cursor-pointer"
+                                title={t.live.copyQuote}
                               >
                                 <CopyIcon size={12} />
                               </button>
                             </div>
                           </div>
 
-                          {/* Segment Spoken Text */}
                           <p className="text-[#F8FAFC] leading-relaxed text-sm">
                             {highlightSearch(seg.text, searchQuery)}
                           </p>
 
-                          {/* Extracted Entities */}
+                          {showTranslations && seg.englishTranslation && (
+                            <div className="mt-2 px-2.5 py-1.5 rounded bg-[#101724] border-l-2 border-[#14B8A6] text-xs text-[#94A3B8]">
+                              <span className="font-mono text-[10px] text-[#14B8A6] font-semibold mr-2">
+                                [{t.live.asrTranslationBadge}]
+                              </span>
+                              <span>{highlightSearch(seg.englishTranslation, searchQuery)}</span>
+                            </div>
+                          )}
+
                           <div className="flex flex-wrap items-center gap-1.5 pt-2">
                             {seg.entities.map((ent, idx) => (
                               <button
@@ -1151,8 +930,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                                   e.stopPropagation();
                                   setSelectedEntityFilter(ent.text);
                                 }}
-                                className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#0B0F17] border border-[#1E293B] text-[#00E5FF] hover:border-[#00E5FF] transition-colors cursor-pointer"
-                                title={`Filter by entity: ${ent.text}`}
+                                className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#101724] border border-[#222E42] text-[#2DD4BF] hover:border-[#14B8A6] transition-colors cursor-pointer"
                               >
                                 {ent.type}: {ent.text}
                               </button>
@@ -1162,33 +940,22 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                       );
                     })
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center p-8 text-sm text-[#94A3B8] space-y-2">
+                    <div className="h-full flex flex-col items-center justify-center text-center p-8 text-xs text-[#94A3B8] space-y-2">
                       <SearchIcon size={20} className="text-[#64748B]" />
-                      <p>No transcript segments match the active filter.</p>
-                      {selectedEntityFilter && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setSelectedEntityFilter(null)}
-                        >
-                          Clear Entity Filter
-                        </Button>
-                      )}
+                      <p>{customAudioFileName ? t.live.customAudioNotice : t.live.noMatchingSegments}</p>
                     </div>
                   )
                 ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-8 text-sm text-[#94A3B8] space-y-3">
+                  <div className="h-full flex flex-col items-center justify-center text-center p-8 text-xs text-[#94A3B8] space-y-3">
                     <RadioIcon size={26} className="text-[#64748B]" />
-                    <p className="max-w-sm">
-                      No broadcast audio source currently connected.
-                    </p>
+                    <p className="max-w-sm">{t.live.awaitingFeed}</p>
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={() => handleSelectPreset('transit')}
-                      icon={<SparklesIcon size={13} />}
+                      onClick={() => selectPresetFeed('transit', true)}
+                      icon={<PlayIcon size={12} />}
                     >
-                      Load Newsroom Demo Feed
+                      {t.live.loadDemoFeedCta}
                     </Button>
                   </div>
                 )}
@@ -1200,8 +967,8 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
         {/* B. LIVE EVENT & ENTITY STREAM (5 of 12 cols) */}
         <div className="lg:col-span-5 space-y-4">
           <Card
-            title="Live Event & Entity Stream"
-            subtitle={`${filteredEvents.length} detected events`}
+            title={t.live.detectedEvents}
+            subtitle={`${filteredEvents.length} events`}
             actions={
               <div className="flex items-center gap-1 text-[11px] font-mono">
                 {(['ALL', 'BREAKING', 'ENTITIES', 'TOPICS'] as const).map((filter) => (
@@ -1210,94 +977,107 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                     onClick={() => setActiveFilter(filter)}
                     className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
                       activeFilter === filter
-                        ? 'bg-[#14B8A6] text-[#0B0F17] font-semibold'
-                        : 'text-[#94A3B8] hover:bg-[#172033]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-semibold'
+                        : 'text-[#94A3B8] hover:bg-[#161F30]'
                     }`}
                   >
-                    {filter}
+                    {filter === 'ALL'
+                      ? t.live.eventFilterAll
+                      : filter === 'BREAKING'
+                        ? t.live.eventFilterBreaking
+                        : filter === 'ENTITIES'
+                          ? t.live.eventFilterEntities
+                          : t.live.eventFilterTopics}
                   </button>
                 ))}
               </div>
             }
           >
-            <div className="h-[620px] overflow-y-auto space-y-2.5 pr-1 text-xs">
+            <div className="h-[640px] overflow-y-auto space-y-2.5 pr-1 text-xs">
               {filteredEvents.map((event) => (
                 <div
                   key={event.id}
                   className={`p-3 rounded-xl border transition-colors ${
                     event.priority === 'critical'
-                      ? 'bg-[#172033] border-[#EF4444]/50'
-                      : 'bg-[#172033]/60 border-[#1E293B] hover:border-[#334155]'
+                      ? 'bg-[#DC2626]/10 border-[#DC2626]/50'
+                      : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#1E293B]/50 mb-1.5">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#222E42]/80 mb-1.5">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold font-mono uppercase ${
+                      <Badge
+                        variant={
                           event.type === 'breaking'
-                            ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                            ? 'alert'
                             : event.type === 'entity'
-                            ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
-                            : event.type === 'topic'
-                            ? 'bg-[#F59E0B]/20 text-[#F59E0B]'
-                            : 'bg-[#14B8A6]/20 text-[#14B8A6]'
-                        }`}
+                              ? 'cyan'
+                              : event.type === 'topic'
+                                ? 'saffron'
+                                : 'teal'
+                        }
+                        size="sm"
                       >
-                        {event.type}
-                      </span>
+                        {event.type.toUpperCase()}
+                      </Badge>
                       <span className="text-[11px] text-[#64748B] font-mono">
                         {event.timestamp}
                       </span>
                     </div>
 
-                    <span className="text-[10px] text-[#94A3B8] font-mono">
+                    <span className="text-[10px] text-[#94A3B8] font-mono truncate">
                       {event.source}
                     </span>
                   </div>
 
-                  <h4 className="text-sm font-semibold text-[#F8FAFC]">
-                    {event.title}
-                  </h4>
-                  <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                  <h4 className="text-sm font-semibold text-[#F8FAFC]">{event.title}</h4>
+                  <p className="text-xs text-[#CBD5E1] mt-1 leading-relaxed">
                     {event.description}
                   </p>
 
-                  <div className="mt-2 pt-1.5 border-t border-[#1E293B]/40 flex items-center justify-between text-[11px] text-[#64748B]">
-                    {event.sentiment && (
-                      <span>
-                        Sentiment: <span className="text-[#F8FAFC]">{event.sentiment}</span>
-                      </span>
+                  <div className="mt-2.5 pt-2 border-t border-[#222E42]/60 flex items-center justify-between text-[11px]">
+                    {typeof event.timeSeconds === 'number' ? (
+                      <button
+                        onClick={() => seekTo(event.timeSeconds!)}
+                        className="text-[#22D3EE] hover:underline font-mono cursor-pointer"
+                      >
+                        {t.live.jumpToMoment} @ {event.timeSeconds}s
+                      </button>
+                    ) : (
+                      <span className="text-[#64748B]">{t.live.sessionEvent}</span>
                     )}
 
                     <div className="flex items-center gap-2 ml-auto">
                       <button
-                        onClick={() => {
-                          sendDispatchToDisplayStudio({
-                            id: `event-disp-${event.id}-${dispatchSeqRef.current++}`,
-                            reporterId: 'rep-event',
-                            reporterName: event.source,
-                            location: 'Live Stream Intelligence',
-                            timestamp: event.timestamp,
-                            storyTag: currentFeed.shortName,
-                            summary: event.title,
-                            textUpdate: event.description,
-                            status: event.priority === 'critical' ? 'critical' : 'active',
-                          });
-                          showToast(`✓ Breaking Banner queued for "${event.title}"`);
-                        }}
-                        className="text-[10px] text-[#94A3B8] hover:text-[#00E5FF] px-1.5 py-0.5 rounded bg-[#0B0F17] border border-[#1E293B] cursor-pointer flex items-center gap-1"
-                        title="Send Event to Display Studio"
+                        onClick={() =>
+                          sendDispatchToDisplayStudio(
+                            {
+                              id: `event-disp-${event.id}-${dispatchSeqRef.current++}`,
+                              reporterId: 'rep-event',
+                              reporterName: event.source,
+                              location: currentFeed.shortName,
+                              timestamp: event.timestamp,
+                              storyId: event.storyId || currentFeed.storyId,
+                              storyTag: currentFeed.shortName,
+                              summary: event.title,
+                              textUpdate: event.description,
+                              status: event.priority === 'critical' ? 'critical' : 'active',
+                            },
+                            event.priority === 'critical' ? 'breaking-banner' : 'lower-third',
+                            false
+                          )
+                        }
+                        className="text-[11px] text-[#CBD5E1] hover:text-[#14B8A6] px-2 py-0.5 rounded bg-[#101724] border border-[#222E42] cursor-pointer flex items-center gap-1"
                       >
                         <TvIcon size={11} />
-                        <span>To Graphic</span>
+                        <span>{t.live.toGraphic}</span>
                       </button>
 
                       <button
-                        onClick={() => setActiveModuleId('story-context')}
-                        className="text-[#00E5FF] hover:underline flex items-center gap-1 cursor-pointer"
+                        onClick={() => openStoryContextForPreset(event.presetId || activePresetId)}
+                        className="text-[#14B8A6] hover:underline flex items-center gap-1 cursor-pointer"
                       >
                         <LayersIcon size={11} />
-                        <span>Track Story</span>
+                        <span>{t.live.trackStory}</span>
                       </button>
                     </div>
                   </div>
@@ -1310,57 +1090,43 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
 
       {/* C. BOTTOM TIMELINE: Interactive Broadcast Rundown */}
       <Card
-        title="Broadcast Rundown Timeline"
-        subtitle={`Chronological Progression — ${currentFeed.name} (Click chapter to seek)`}
+        title={t.live.rundownTimeline}
+        subtitle={`${currentFeed.name} (${t.live.seekToChapterHint})`}
         badge={
-          <span className="font-mono text-xs text-[#00E5FF]">
+          <span className="font-mono text-xs text-[#22D3EE]">
             {formatTimecode(playbackTime)} / {formatTimecode(feedDuration)}
           </span>
         }
       >
-        <div className="space-y-3">
-          {/* Time axis ruler */}
-          <div className="flex justify-between text-[11px] font-mono text-[#64748B] px-1 border-b border-[#1E293B] pb-1">
-            <span>00:00</span>
-            <span>00:30</span>
-            <span>01:00</span>
-            <span>01:30</span>
-            <span>02:00</span>
-            <span>02:30</span>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 bg-[#0B111C] p-2.5 rounded-xl border border-[#222E42] text-xs">
+          {currentFeed.rundownChapters.map((chapter) => {
+            const isActiveChapter =
+              isDemoAudioLoaded &&
+              playbackTime >= chapter.startSeconds &&
+              playbackTime < chapter.endSeconds;
 
-          {/* Interactive Timeline Blocks */}
-          <div className="grid grid-cols-12 gap-2 min-h-14 bg-[#0B0F17] p-2 rounded-xl border border-[#1E293B] text-[11px]">
-            {currentFeed.rundownChapters.map((chapter) => {
-              const isActiveChapter =
-                playbackTime >= chapter.startSeconds && playbackTime < chapter.endSeconds;
-
-              return (
-                <div
-                  key={chapter.id}
-                  onClick={() => seekTo(chapter.startSeconds)}
-                  className={`col-span-3 lg:col-span-2 rounded-lg p-2 border flex flex-col justify-center transition-all cursor-pointer relative overflow-hidden ${
-                    isActiveChapter
-                      ? 'bg-[#172033] border-[#00E5FF] ring-1 ring-[#00E5FF]/40 text-[#F8FAFC]'
-                      : 'bg-[#131A26] border-[#1E293B] text-[#94A3B8] hover:border-[#334155]'
-                  }`}
-                  title={`Seek to ${chapter.label} (${chapter.timeRange})`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-xs truncate">
-                      {chapter.label}
-                    </span>
-                    {isActiveChapter && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#00E5FF] animate-ping shrink-0" />
-                    )}
-                  </div>
-                  <span className="text-[10px] text-[#64748B] font-mono mt-0.5">
-                    {chapter.timeRange}
-                  </span>
+            return (
+              <button
+                key={chapter.id}
+                onClick={() => seekTo(chapter.startSeconds)}
+                className={`text-left rounded-lg p-2.5 border transition-all cursor-pointer ${
+                  isActiveChapter
+                    ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/40 text-[#F8FAFC]'
+                    : 'bg-[#101724] border-[#222E42] text-[#94A3B8] hover:border-[#32435E] hover:text-[#F8FAFC]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-semibold text-xs truncate">{chapter.label}</span>
+                  {isActiveChapter && (
+                    <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-ping shrink-0" />
+                  )}
                 </div>
-              );
-            })}
-          </div>
+                <span className="text-[10px] text-[#64748B] font-mono block mt-1">
+                  {chapter.timeRange}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </Card>
     </div>

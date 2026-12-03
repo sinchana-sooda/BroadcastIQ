@@ -1,15 +1,22 @@
 import React, { useState } from 'react';
 import type { ConnectionStatus } from '../../types/system.ts';
 import { useBroadcastStore, type GraphicAsset } from '../../services/broadcastStore.tsx';
+import { exportBroadcastGraphicPng, exportGraphicCueJson } from '../../services/graphicExporter.ts';
+import { STORY_CONTEXT_RECORDS } from '../../data/demoFeeds.ts';
+import { useI18n } from '../../i18n/I18nContext.tsx';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
 import { Input } from '../common/Input.tsx';
+import { ConfirmDialog } from '../common/ConfirmDialog.tsx';
+import { BroadcastGraphicPreview } from '../common/BroadcastGraphicPreview.tsx';
 import {
   TvIcon,
   CheckCircle2Icon,
   AlertTriangleIcon,
   XIcon,
+  DownloadIcon,
+  RadioIcon,
 } from '../icons/Icons.tsx';
 
 export interface ModuleViewProps {
@@ -23,30 +30,36 @@ export const DisplayEngineView: React.FC<ModuleViewProps> = () => {
     graphicAssets,
     selectedAssetId,
     setSelectedAssetId,
+    createGraphicAsset,
     approveAssetForAir,
+    takeAssetOnAir,
     requestAssetRevision,
     rejectAsset,
     updateAsset,
+    liveEvents,
+    jumpToBroadcastMoment,
+    showToast,
   } = useBroadcastStore();
+  const { t } = useI18n();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'ON-AIR' | 'DRAFT'>('ALL');
   const [showSafeGuides, setShowSafeGuides] = useState<boolean>(true);
   const [backdropTheme, setBackdropTheme] = useState<'studio' | 'newsroom' | 'dark'>('studio');
   const [revisionNote, setRevisionNote] = useState('');
   const [showRevisionInput, setShowRevisionInput] = useState(false);
-  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [rejectConfirmId, setRejectConfirmId] = useState<string | null>(null);
 
   const selectedAsset: GraphicAsset =
     graphicAssets.find((a) => a.id === selectedAssetId) ||
     graphicAssets[0] || {
       id: 'empty',
       type: 'lower-third',
-      headline: 'NO ASSET SELECTED',
-      subline: 'Select a graphic asset from the production queue',
-      storyTag: 'General',
+      headline: t.display.noAssetHeadline,
+      subline: t.display.noAssetSubline,
+      storyTag: 'BroadcastIQ',
       category: 'Lower Third',
       status: 'DRAFT',
-      createdAt: '11:00:00',
+      createdAt: '20:00:00',
       version: 1,
     };
 
@@ -55,100 +68,154 @@ export const DisplayEngineView: React.FC<ModuleViewProps> = () => {
     return a.status === statusFilter;
   });
 
-  const handleApprove = (id: string) => {
-    approveAssetForAir(id);
-    setActionFeedback(`Asset "${selectedAsset.headline}" APPROVED for air transmission.`);
-    setTimeout(() => setActionFeedback(null), 3000);
-  };
+  const isEmptyAsset = selectedAsset.id === 'empty';
 
-  const handleRevision = (id: string) => {
-    requestAssetRevision(id, revisionNote || undefined);
-    setShowRevisionInput(false);
-    setRevisionNote('');
-    setActionFeedback(`Revision requested for "${selectedAsset.headline}".`);
-    setTimeout(() => setActionFeedback(null), 3000);
-  };
-
-  const handleReject = (id: string) => {
-    rejectAsset(id);
-    setActionFeedback(`Asset rejected and removed from rundown.`);
-    setTimeout(() => setActionFeedback(null), 3000);
+  const handleCreateFromStory = (storyId: string) => {
+    const story = STORY_CONTEXT_RECORDS[storyId];
+    if (!story) return;
+    createGraphicAsset({
+      type: 'breaking-banner',
+      headline: story.headline.toUpperCase(),
+      subline: story.narrativeResumption.slice(0, 90),
+      storyTag: story.id.replace('story-', '').toUpperCase(),
+      category: 'Breaking News',
+      status: 'PENDING',
+      sourcePresetId: story.presetId,
+      sourceTimeSeconds: story.originTimeSeconds,
+    });
+    showToast(t.display.toastGeneratedFromStory);
   };
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto select-none">
+    <div className="space-y-4 max-w-[1560px] mx-auto">
+      <ConfirmDialog
+        isOpen={rejectConfirmId !== null}
+        title={t.app.confirmTitle}
+        description={t.display.confirmRejectBody}
+        confirmLabel={t.display.rejectAsset}
+        cancelLabel={t.app.confirmCancel}
+        variant="alert"
+        onConfirm={() => {
+          if (rejectConfirmId) rejectAsset(rejectConfirmId);
+          setRejectConfirmId(null);
+        }}
+        onCancel={() => setRejectConfirmId(null)}
+      />
+
       {/* Editorial Control Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 bg-[#131A26] border border-[#1E293B] rounded-xl">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-4 py-3 bg-[#101724] border border-[#222E42] rounded-xl shadow-md">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <TvIcon size={18} className="text-[#00E5FF]" />
-            <span className="text-sm font-semibold text-[#F8FAFC]">Display Studio & Graphics Engine</span>
+          <div className="w-8 h-8 rounded-lg bg-[#14B8A6]/15 border border-[#14B8A6]/35 flex items-center justify-center text-[#14B8A6]">
+            <TvIcon size={17} />
           </div>
-          <Badge variant="cyan" size="sm">
-            1080p59.94 BROADCAST CANVAS
-          </Badge>
-          <span className="text-xs text-[#94A3B8] hidden md:inline">
-            Human-in-the-loop broadcast graphics review & rendering
-          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-semibold text-[#F8FAFC]">{t.display.title}</h1>
+              <Badge variant="cyan" size="sm">
+                1080i50 • 16:9 SAFE
+              </Badge>
+            </div>
+            <p className="text-xs text-[#94A3B8]">{t.display.subtitle}</p>
+          </div>
         </div>
 
-        {/* Action feedback toast */}
-        {actionFeedback && (
-          <div className="text-xs px-3 py-1 rounded bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30 font-medium animate-in fade-in">
-            {actionFeedback}
-          </div>
-        )}
+        {/* Quick Import from Live Event or Story */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label={t.app.generateFromStory}
+            defaultValue=""
+            onChange={(e) => {
+              if (e.target.value) {
+                handleCreateFromStory(e.target.value);
+                e.target.value = '';
+              }
+            }}
+            className="bg-[#0B111C] text-xs text-[#E2E8F0] border border-[#222E42] rounded-lg px-2.5 py-1.5 outline-none cursor-pointer focus:border-[#14B8A6]"
+          >
+            <option value="">{t.display.importStoryHeadline}</option>
+            {Object.values(STORY_CONTEXT_RECORDS).map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.headline.slice(0, 48)}
+              </option>
+            ))}
+          </select>
+
+          {liveEvents[0] && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const ev = liveEvents[0];
+                createGraphicAsset({
+                  type: ev.priority === 'critical' ? 'breaking-banner' : 'lower-third',
+                  headline: ev.title.toUpperCase(),
+                  subline: ev.description.slice(0, 90),
+                  storyTag: ev.source,
+                  category: ev.priority === 'critical' ? 'Breaking News' : 'Live Event',
+                  status: 'PENDING',
+                  sourcePresetId: ev.presetId,
+                  sourceTimeSeconds: ev.timeSeconds,
+                });
+                showToast(t.display.toastImportedEvent);
+              }}
+              icon={<RadioIcon size={12} />}
+            >
+              {t.display.latestLiveEvent}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Main Three-Column Layout: Queue (20%) | 16:9 Canvas (55%) | Approval Panel (25%) */}
+      {/* Main Three-Column Layout: Queue (3 cols) | 16:9 Canvas (6 cols) | Properties & Review (3 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* A. LEFT — ASSET QUEUE (~20% - 3 of 12 cols) */}
+        {/* A. ASSET QUEUE */}
         <div className="lg:col-span-3 space-y-3">
           <Card
-            title="Asset Queue"
-            subtitle={`${filteredAssets.length} graphics`}
+            title={t.display.assetQueue}
+            subtitle={`${filteredAssets.length}`}
             actions={
               <button
                 onClick={() => {
-                  const newDraft: GraphicAsset = {
-                    id: `draft-${Date.now()}`,
+                  createGraphicAsset({
                     type: 'lower-third',
-                    headline: 'NEW LOWER THIRD',
-                    subline: 'Speaker title or subject description',
-                    storyTag: 'Breaking Coverage',
+                    headline: 'NEW BROADCAST STRAP',
+                    subline: 'Speaker designation or bulletin summary',
+                    storyTag: 'National Desk',
                     category: 'Lower Third',
                     status: 'DRAFT',
-                    createdAt: new Date().toTimeString().slice(0, 8),
-                    version: 1,
-                  };
-                  updateAsset(newDraft.id, newDraft);
-                  setSelectedAssetId(newDraft.id);
+                  });
                 }}
-                className="text-[11px] text-[#00E5FF] hover:underline cursor-pointer"
+                className="text-xs text-[#14B8A6] hover:underline font-medium cursor-pointer"
               >
-                + New Asset
+                {t.display.newAsset}
               </button>
             }
           >
-            <div className="space-y-2">
-              {/* Status Tabs */}
-              <div className="flex flex-wrap gap-1 pb-2 border-b border-[#1E293B] text-[10px] font-mono">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1 pb-2 border-b border-[#222E42] text-[10px] font-mono">
                 {(['ALL', 'PENDING', 'APPROVED', 'ON-AIR', 'DRAFT'] as const).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setStatusFilter(tab)}
                     className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
                       statusFilter === tab
-                        ? 'bg-[#14B8A6] text-[#0B0F17] font-semibold'
-                        : 'text-[#94A3B8] hover:bg-[#172033]'
+                        ? 'bg-[#14B8A6] text-[#090E17] font-bold'
+                        : 'text-[#94A3B8] hover:bg-[#161F30]'
                     }`}
                   >
-                    {tab}
+                    {tab === 'ALL'
+                      ? t.display.filterAll
+                      : tab === 'PENDING'
+                        ? t.display.filterPending
+                        : tab === 'APPROVED'
+                          ? t.display.filterApproved
+                          : tab === 'ON-AIR'
+                            ? t.display.filterOnAir
+                            : t.display.filterDraft}
                   </button>
                 ))}
               </div>
 
-              {/* Asset List */}
               <div className="h-[520px] overflow-y-auto space-y-2 pr-1 text-xs">
                 {filteredAssets.map((asset) => {
                   const isSelected = selectedAsset.id === asset.id;
@@ -159,31 +226,32 @@ export const DisplayEngineView: React.FC<ModuleViewProps> = () => {
                       onClick={() => setSelectedAssetId(asset.id)}
                       className={`w-full p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-[#172033] border-[#00E5FF]/60 shadow-xs'
-                          : 'bg-[#131A26] border-[#1E293B] hover:border-[#334155]'
+                          ? 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/35'
+                          : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
                       }`}
                     >
-                      <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#1E293B]/60 text-[10px] font-mono">
+                      <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#222E42] text-[10px] font-mono">
                         <span className="text-[#94A3B8] uppercase">{asset.type}</span>
-                        <span
-                          className={`font-semibold px-1.5 py-0.2 rounded ${
+                        <Badge
+                          variant={
                             asset.status === 'ON-AIR'
-                              ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                              ? 'alert'
                               : asset.status === 'APPROVED'
-                                ? 'bg-[#10B981]/20 text-[#10B981]'
+                                ? 'approved'
                                 : asset.status === 'PENDING'
-                                  ? 'bg-[#F59E0B]/20 text-[#F59E0B]'
-                                  : 'bg-[#64748B]/20 text-[#94A3B8]'
-                          }`}
+                                  ? 'saffron'
+                                  : 'neutral'
+                          }
+                          size="sm"
                         >
                           {asset.status}
-                        </span>
+                        </Badge>
                       </div>
 
                       <h4 className="font-semibold text-xs text-[#F8FAFC] truncate">
                         {asset.headline}
                       </h4>
-                      <p className="text-[11px] text-[#94A3B8] truncate mt-0.5 font-normal">
+                      <p className="text-[11px] text-[#94A3B8] truncate mt-0.5">
                         {asset.subline}
                       </p>
                     </button>
@@ -194,281 +262,255 @@ export const DisplayEngineView: React.FC<ModuleViewProps> = () => {
           </Card>
         </div>
 
-        {/* B. CENTRE — 16:9 BROADCAST PREVIEW CANVAS (~55% - 6 of 12 cols) */}
+        {/* B. 16:9 BROADCAST PREVIEW CANVAS */}
         <div className="lg:col-span-6 space-y-4">
           <Card
-            title="Program Output Preview"
-            subtitle="16:9 Broadcast Safe Area"
+            title={t.display.programOutputPreview}
             actions={
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
                   onClick={() => setShowSafeGuides(!showSafeGuides)}
-                  className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors cursor-pointer ${
+                  className={`px-2 py-1 rounded font-mono text-[11px] border transition-colors cursor-pointer ${
                     showSafeGuides
-                      ? 'bg-[#14B8A6]/20 text-[#00E5FF] border border-[#14B8A6]/30'
-                      : 'text-[#94A3B8] hover:bg-[#172033]'
+                      ? 'bg-[#14B8A6]/15 text-[#2DD4BF] border-[#14B8A6]/40'
+                      : 'text-[#94A3B8] border-[#222E42] hover:text-white'
                   }`}
                 >
-                  SAFE GUIDES: {showSafeGuides ? 'ON' : 'OFF'}
+                  {showSafeGuides ? t.display.safeGuidesOn : t.display.safeGuidesOff}
                 </button>
                 <select
+                  aria-label={t.app.monitorBackdrop}
                   value={backdropTheme}
                   onChange={(e) =>
                     setBackdropTheme(e.target.value as 'studio' | 'newsroom' | 'dark')
                   }
-                  className="bg-[#172033] text-[11px] text-[#F8FAFC] border border-[#1E293B] rounded px-2 py-0.5 outline-none cursor-pointer"
+                  className="bg-[#0B111C] text-[11px] text-[#F8FAFC] border border-[#222E42] rounded px-2 py-1 outline-none cursor-pointer"
                 >
-                  <option value="studio">Studio Desk Backdrop</option>
-                  <option value="newsroom">Newsroom Control B-Roll</option>
-                  <option value="dark">Dark Broadcast Slate</option>
+                  <option value="studio">{t.app.backdropStudio}</option>
+                  <option value="newsroom">{t.app.backdropNewsroom}</option>
+                  <option value="dark">{t.app.backdropDark}</option>
                 </select>
               </div>
             }
           >
-            <div className="space-y-3">
-              {/* True 16:9 Aspect Ratio Television Monitor Frame */}
-              <div
-                className={`relative aspect-video w-full rounded-xl overflow-hidden border border-[#1E293B] flex flex-col justify-between p-4 select-none ${
-                  backdropTheme === 'studio'
-                    ? 'bg-gradient-to-br from-[#0B0F17] via-[#131A26] to-[#172033]'
-                    : backdropTheme === 'newsroom'
-                      ? 'bg-gradient-to-tr from-[#131A26] via-[#0B0F17] to-[#1E293B]'
-                      : 'bg-[#0B0F17]'
-                }`}
-              >
-                {/* 1. Action-Safe Area Guide (90%) */}
-                {showSafeGuides && (
-                  <div className="absolute inset-[5%] border border-dashed border-[#00E5FF]/20 rounded pointer-events-none flex flex-col justify-between">
-                    <span className="text-[9px] font-mono text-[#00E5FF]/40 p-1">ACTION SAFE (90%)</span>
-                  </div>
-                )}
+            <div className="space-y-4">
+              <BroadcastGraphicPreview
+                asset={selectedAsset}
+                showSafeGuides={showSafeGuides}
+                backdropTheme={backdropTheme}
+              />
 
-                {/* 2. Title-Safe Area Guide (80%) */}
-                {showSafeGuides && (
-                  <div className="absolute inset-[10%] border border-dotted border-[#F59E0B]/20 rounded pointer-events-none flex flex-col justify-between">
-                    <span className="text-[9px] font-mono text-[#F59E0B]/40 p-1">TITLE SAFE (80%)</span>
-                  </div>
-                )}
-
-                {/* Monitor Header Overlay / On-Air Bug */}
-                <div className="flex items-center justify-between z-10">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-black/80 border border-[#1E293B] font-mono text-[10px] text-[#F8FAFC] font-semibold">
-                      {selectedAsset.status === 'ON-AIR' ? 'PGM 1 — LIVE' : 'PREVIEW BUS'}
-                    </span>
-                    <span className="text-[10px] text-[#94A3B8] font-mono bg-black/60 px-2 py-0.5 rounded">
-                      1080p59.94
-                    </span>
-                  </div>
-
-                  <div className="px-2 py-0.5 rounded bg-[#131A26]/80 border border-[#1E293B] font-mono font-bold text-xs text-[#00E5FF]">
-                    Broadcast<span className="text-white">IQ</span>
-                  </div>
+              {/* Export & Source Jump Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#222E42]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isEmptyAsset}
+                    onClick={() => {
+                      exportBroadcastGraphicPng(selectedAsset);
+                      showToast(t.display.toastExportedPng);
+                    }}
+                    icon={<DownloadIcon size={13} />}
+                  >
+                    {t.display.exportPng}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isEmptyAsset}
+                    onClick={() => {
+                      exportGraphicCueJson(selectedAsset);
+                      showToast(t.display.toastExportedCue);
+                    }}
+                    icon={<DownloadIcon size={13} />}
+                  >
+                    {t.display.exportCueJson}
+                  </Button>
                 </div>
 
-                {/* Graphic Rendering Overlay inside safe area */}
-                <div className="z-10 w-full px-6 pb-2">
-                  {selectedAsset.type === 'breaking-banner' ? (
-                    /* Breaking Banner */
-                    <div className="w-full bg-[#EF4444] text-white p-3 rounded-lg shadow-2xl animate-in slide-in-from-bottom-2 duration-200">
-                      <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider">
-                        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                        <span>BREAKING NEWS BULLETIN</span>
-                      </div>
-                      <h3 className="text-sm font-bold text-white mt-0.5 uppercase tracking-tight">
-                        {selectedAsset.headline}
-                      </h3>
-                      <p className="text-xs text-white/90 mt-0.5 font-medium">
-                        {selectedAsset.subline}
-                      </p>
-                    </div>
-                  ) : selectedAsset.type === 'ticker' ? (
-                    /* Ticker */
-                    <div className="w-full bg-[#131A26] border-y border-[#1E293B] p-2 flex items-center gap-3">
-                      <span className="bg-[#00E5FF] text-[#0B0F17] font-bold px-2 py-0.5 rounded text-[10px] font-mono">
-                        HEADLINES
-                      </span>
-                      <p className="text-xs text-[#F8FAFC] font-medium truncate">
-                        {selectedAsset.headline}
-                      </p>
-                    </div>
-                  ) : (
-                    /* Standard Lower-Third */
-                    <div className="max-w-md bg-black/85 border-l-4 border-[#14B8A6] rounded-r-lg shadow-2xl p-3 animate-in slide-in-from-bottom-2 duration-200">
-                      <div className="text-[10px] font-mono text-[#00E5FF] font-semibold uppercase tracking-wider">
-                        {selectedAsset.storyTag || 'LIVE COVERAGE'}
-                      </div>
-                      <h3 className="text-sm font-bold text-[#F8FAFC] tracking-wide uppercase">
-                        {selectedAsset.headline}
-                      </h3>
-                      <p className="text-xs text-[#94A3B8] font-normal mt-0.5">
-                        {selectedAsset.subline}
-                      </p>
-                    </div>
-                  )}
-                </div>
+                {selectedAsset.sourcePresetId && typeof selectedAsset.sourceTimeSeconds === 'number' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      jumpToBroadcastMoment(
+                        selectedAsset.sourcePresetId!,
+                        selectedAsset.sourceTimeSeconds!
+                      )
+                    }
+                    icon={<RadioIcon size={12} />}
+                    className="text-[#22D3EE]"
+                  >
+                    {t.memory.openInLive} ({selectedAsset.sourceTimeSeconds}s)
+                  </Button>
+                )}
               </div>
             </div>
           </Card>
         </div>
 
-        {/* C. RIGHT — EDITING AND APPROVAL PANEL (~25% - 3 of 12 cols) */}
+        {/* C. EDITING & PRODUCER APPROVAL PANEL */}
         <div className="lg:col-span-3 space-y-3">
           <Card
-            title="Graphic Properties & Review"
-            subtitle={`Version ${selectedAsset.version}`}
+            title={t.display.propertiesTitle}
+            subtitle={`v${selectedAsset.version}`}
             badge={
-              <span
-                className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
+              <Badge
+                variant={
                   selectedAsset.status === 'ON-AIR'
-                    ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                    ? 'alert'
                     : selectedAsset.status === 'APPROVED'
-                      ? 'bg-[#10B981]/20 text-[#10B981]'
+                      ? 'approved'
                       : selectedAsset.status === 'PENDING'
-                        ? 'bg-[#F59E0B]/20 text-[#F59E0B]'
-                        : 'bg-[#64748B]/20 text-[#94A3B8]'
-                }`}
+                        ? 'saffron'
+                        : 'neutral'
+                }
+                size="sm"
               >
                 {selectedAsset.status}
-              </span>
+              </Badge>
             }
           >
             <div className="space-y-3 text-xs">
-              {/* Editable Headline */}
-              <div>
-                <label className="text-[11px] font-medium text-[#94A3B8] block mb-1">
-                  Graphic Headline
-                </label>
-                <Input
-                  value={selectedAsset.headline}
-                  onChange={(e) =>
-                    updateAsset(selectedAsset.id, { headline: e.target.value })
-                  }
-                />
-              </div>
+              <Input
+                label={t.display.headlineLabel}
+                value={selectedAsset.headline}
+                disabled={isEmptyAsset}
+                onChange={(e) =>
+                  updateAsset(selectedAsset.id, { headline: e.target.value })
+                }
+              />
 
-              {/* Editable Subline */}
-              <div>
-                <label className="text-[11px] font-medium text-[#94A3B8] block mb-1">
-                  Descriptor / Subtitle
-                </label>
-                <Input
-                  value={selectedAsset.subline}
-                  onChange={(e) =>
-                    updateAsset(selectedAsset.id, { subline: e.target.value })
-                  }
-                />
-              </div>
+              <Input
+                label={t.display.sublineLabel}
+                value={selectedAsset.subline}
+                disabled={isEmptyAsset}
+                onChange={(e) =>
+                  updateAsset(selectedAsset.id, { subline: e.target.value })
+                }
+              />
 
-              {/* Story Binding */}
-              <div>
-                <label className="text-[11px] font-medium text-[#94A3B8] block mb-1">
-                  Story Binding
-                </label>
-                <Input
-                  value={selectedAsset.storyTag}
-                  onChange={(e) =>
-                    updateAsset(selectedAsset.id, { storyTag: e.target.value })
-                  }
-                />
-              </div>
+              <Input
+                label={t.display.storyBindingLabel}
+                value={selectedAsset.storyTag}
+                disabled={isEmptyAsset}
+                onChange={(e) =>
+                  updateAsset(selectedAsset.id, { storyTag: e.target.value })
+                }
+              />
 
-              {/* Graphic Category */}
               <div>
-                <label className="text-[11px] font-medium text-[#94A3B8] block mb-1">
-                  Asset Category
+                <label className="text-xs font-medium text-[#94A3B8] block mb-1.5">
+                  {t.display.templateTypeLabel}
                 </label>
                 <select
                   value={selectedAsset.type}
+                  disabled={isEmptyAsset}
                   onChange={(e) =>
                     updateAsset(selectedAsset.id, {
                       type: e.target.value as GraphicAsset['type'],
                     })
                   }
-                  className="w-full bg-[#172033] text-xs text-[#F8FAFC] border border-[#1E293B] rounded-lg p-2 outline-none cursor-pointer"
+                  className="w-full bg-[#0B111C] text-xs text-[#F8FAFC] border border-[#222E42] rounded-lg p-2 outline-none cursor-pointer focus:border-[#14B8A6]"
                 >
-                  <option value="lower-third">Lower-Third</option>
-                  <option value="breaking-banner">Breaking News Banner</option>
-                  <option value="ticker">News Ticker</option>
-                  <option value="statistic">Statistic Card</option>
+                  <option value="lower-third">{t.display.templateLowerThird}</option>
+                  <option value="breaking-banner">{t.display.templateBreakingBanner}</option>
+                  <option value="ticker">{t.display.templateTicker}</option>
+                  <option value="statistic">{t.display.templateStatistic}</option>
+                  <option value="location-card">{t.display.templateLocationCard}</option>
                 </select>
               </div>
 
-              {/* Approval Audit Trail */}
-              <div className="p-2.5 rounded-lg bg-[#172033] border border-[#1E293B] space-y-1 text-[11px]">
-                <div className="flex justify-between text-[#64748B]">
-                  <span>Generated:</span>
+              <div className="p-2.5 rounded-lg bg-[#0B111C] border border-[#222E42] space-y-1 text-[11px]">
+                <div className="flex justify-between text-[#94A3B8]">
+                  <span>{t.display.createdLabel}:</span>
                   <span className="font-mono text-[#F8FAFC]">{selectedAsset.createdAt}</span>
                 </div>
-                <div className="flex justify-between text-[#64748B]">
-                  <span>Sign-Off:</span>
-                  <span className="text-[#00E5FF]">{selectedAsset.approvedBy || 'Pending Review'}</span>
+                <div className="flex justify-between text-[#94A3B8]">
+                  <span>{t.display.signOffLabel}:</span>
+                  <span className="text-[#14B8A6] font-medium">
+                    {selectedAsset.approvedBy || t.display.pendingReview}
+                  </span>
                 </div>
               </div>
 
-              {/* Revision note prompt if toggled */}
               {showRevisionInput && (
-                <div className="p-2.5 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/30 space-y-2">
-                  <span className="text-[11px] font-semibold text-[#F59E0B] block">
-                    Revision Comment:
-                  </span>
+                <div className="p-2.5 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/35 space-y-2">
                   <Input
-                    placeholder="e.g. Correct spelling of council member..."
+                    placeholder={t.display.revisionCommentPlaceholder}
                     value={revisionNote}
                     onChange={(e) => setRevisionNote(e.target.value)}
                   />
                   <div className="flex gap-2">
                     <Button
-                      variant="warning"
+                      variant="saffron"
                       size="sm"
-                      onClick={() => handleRevision(selectedAsset.id)}
-                      className="w-full"
+                      onClick={() => {
+                        requestAssetRevision(selectedAsset.id, revisionNote || undefined);
+                        setRevisionNote('');
+                        setShowRevisionInput(false);
+                      }}
+                      className="flex-1"
                     >
-                      Submit Revision
+                      {t.display.submitRevision}
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => setShowRevisionInput(false)}
                     >
-                      Cancel
+                      {t.display.cancel}
                     </Button>
                   </div>
                 </div>
               )}
 
-              {/* Human-in-the-Loop Decision Buttons */}
-              <div className="pt-2 border-t border-[#1E293B] space-y-2">
-                <Button
-                  variant="approved"
-                  size="md"
-                  onClick={() => handleApprove(selectedAsset.id)}
-                  icon={<CheckCircle2Icon size={14} />}
-                  className="w-full font-semibold"
-                >
-                  Approve for Air
-                </Button>
+              {/* Producer Decision Controls */}
+              <div className="pt-2 border-t border-[#222E42] space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="approved"
+                    size="sm"
+                    disabled={isEmptyAsset}
+                    onClick={() => approveAssetForAir(selectedAsset.id)}
+                    icon={<CheckCircle2Icon size={13} />}
+                    className="w-full"
+                  >
+                    {t.display.approveForAir}
+                  </Button>
+                  <Button
+                    variant="saffron"
+                    size="sm"
+                    disabled={isEmptyAsset}
+                    onClick={() => takeAssetOnAir(selectedAsset.id)}
+                    icon={<TvIcon size={13} />}
+                    className="w-full"
+                  >
+                    {t.display.takeOnAir}
+                  </Button>
+                </div>
 
                 <div className="flex gap-2">
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={isEmptyAsset}
                     onClick={() => setShowRevisionInput(true)}
-                    icon={<AlertTriangleIcon size={13} className="text-[#F59E0B]" />}
+                    icon={<AlertTriangleIcon size={12} className="text-[#F59E0B]" />}
                     className="flex-1"
                   >
-                    Request Revision
+                    {t.display.requestRevision}
                   </Button>
 
                   <Button
                     variant="alert"
                     size="sm"
-                    onClick={() => handleReject(selectedAsset.id)}
-                    icon={<XIcon size={13} />}
-                    className="px-2.5"
-                    title="Reject Asset"
+                    onClick={() => setRejectConfirmId(selectedAsset.id)}
+                    icon={<XIcon size={12} />}
+                    disabled={selectedAsset.id === 'empty'}
                   >
-                    Reject
+                    {t.display.rejectAsset}
                   </Button>
                 </div>
               </div>

@@ -1,8 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import type { ConnectionStatus } from '../../types/system.ts';
 import { useBroadcastStore } from '../../services/broadcastStore.tsx';
+import { broadcastAudioEngine } from '../../services/audioEngine.ts';
+import { STORY_CONTEXT_RECORDS } from '../../data/demoFeeds.ts';
+import { useI18n } from '../../i18n/I18nContext.tsx';
 import { Card } from '../common/Card.tsx';
 import { Badge } from '../common/Badge.tsx';
+import { Button } from '../common/Button.tsx';
 import {
   ClockIcon,
   TvIcon,
@@ -10,6 +14,11 @@ import {
   PauseIcon,
   CheckCircle2Icon,
   AlertTriangleIcon,
+  ArrowLeftIcon,
+  RadioIcon,
+  MapPinIcon,
+  DatabaseIcon,
+  LayersIcon,
 } from '../icons/Icons.tsx';
 
 export interface ModuleViewProps {
@@ -20,281 +29,301 @@ export interface ModuleViewProps {
 
 type StoryStatus = 'ACTIVE' | 'INTERRUPTED' | 'RESUMED';
 
-interface StoryData {
-  id: string;
-  headline: string;
-  status: StoryStatus;
-  totalAirtime: string;
-  channels: string[];
-  personnel: string[];
-  interruptionDuration: string;
-  narrativeBefore: string;
-  newInfoReceived: string;
-  narrativeResumption: string;
-  timelineSegments: {
-    id: string;
-    label: string;
-    timeRange: string;
-    type: 'progression' | 'interruption' | 'resumption';
-    summary: string;
-  }[];
-  quotes: {
-    id: string;
-    speaker: string;
-    role: string;
-    timestamp: string;
-    text: string;
-    audioDuration: string;
-  }[];
-}
-
-const STORIES_STORE: Record<string, StoryData> = {
-  'story-1': {
-    id: 'story-1',
-    headline: 'Karnataka Cabinet Clears ₹15,611 Cr Namma Metro Phase 3 ORR Corridor',
-    status: 'RESUMED',
-    totalAirtime: '00:24:18',
-    channels: ['DD-SDI-01 (Karnataka Desk)', 'DD NEWS NATIONAL', 'BENGALURU LIVE STREAM'],
-    personnel: ['Priya Swaminathan (Studio Anchor)', 'Rohan Sengupta (Vidhana Soudha Correspondent)'],
-    interruptionDuration: '00:04:12',
-    narrativeBefore:
-      'Initial coverage centered on the contentious 5-hour cabinet floor debate over central equity financing, BMRCL revised DPR, and land acquisition concerns near Bellandur.',
-    newInfoReceived:
-      'During the brief breaking IMD Yellow Alert weather interruption, Chief Minister signed a side-letter protocol guaranteeing zero residential displacement along Phase 3A.',
-    narrativeResumption:
-      'Coverage resumed with full unanimous passage confirmed (11-0) and immediate reaction from ORR Companies Association (ORRCA) endorsing the integrated transit line.',
-    timelineSegments: [
-      {
-        id: 'seg-1',
-        label: 'Initial Cabinet Floor Review',
-        timeRange: '10:30 - 10:48',
-        type: 'progression',
-        summary: 'Anchor Priya Swaminathan summarized state equity ratios and BMRCL DPR cost revisions.',
-      },
-      {
-        id: 'seg-2',
-        label: 'IMD Rain Flash Bulletin Interruption',
-        timeRange: '10:48 - 10:52',
-        type: 'interruption',
-        summary: 'Broadcast cut away for emergency weather bulletin in Bengaluru South & East (4m 12s duration).',
-      },
-      {
-        id: 'seg-3',
-        label: 'Coverage Resumed & Cabinet 11-0 Vote Call',
-        timeRange: '10:52 - 11:05',
-        type: 'resumption',
-        summary: 'Returned directly to Vidhana Soudha press room for official clearance confirmation.',
-      },
-    ],
-    quotes: [
-      {
-        id: 'q-1',
-        speaker: 'Rohan Sengupta',
-        role: 'State Bureau Chief',
-        timestamp: '20:10:46',
-        text: 'The cabinet has voted unanimously. Funding for 31 elevated stations and the 44.65 km Outer Ring Road corridor is officially approved.',
-        audioDuration: '0:22',
-      },
-      {
-        id: 'q-2',
-        speaker: 'Anand Kulkarni',
-        role: 'ORRCA President',
-        timestamp: '20:12:23',
-        text: 'Over 6.5 lakh tech commuters directly benefit. Feeder electric bus bays at Kadubeesanahalli will redefine ORR traffic flow.',
-        audioDuration: '0:28',
-      },
-    ],
-  },
-  'story-2': {
-    id: 'story-2',
-    headline: 'Lok Sabha Clears Digital Infrastructure Bill; RBI Holds Repo Rate at 6.5%',
-    status: 'ACTIVE',
-    totalAirtime: '00:15:30',
-    channels: ['DD-SDI-02 (Sansad Feed)', 'MINT STREET ECONOMY'],
-    personnel: ['Vikram Malhotra (Parliament Bureau)', 'Deepak Narayanan (Mumbai RBI Desk)'],
-    interruptionDuration: 'None',
-    narrativeBefore:
-      'Began with debate on data fiduciary compliance timelines before Lok Sabha passed the framework by voice vote.',
-    newInfoReceived:
-      'RBI Monetary Policy Committee voted 5-1 to maintain the benchmark lending rate at 6.50% while raising FY26 GDP growth estimate to 7.2%.',
-    narrativeResumption:
-      'Developing live economic synthesis; BSE Sensex rallied 482 points in late afternoon trading.',
-    timelineSegments: [
-      {
-        id: 'seg-w1',
-        label: 'Parliamentary Debate & Voice Vote',
-        timeRange: '18:00 - 18:25',
-        type: 'progression',
-        summary: 'IT Minister moved the data framework bill following standing committee recommendations.',
-      },
-      {
-        id: 'seg-w2',
-        label: 'Mint Street MPC Announcement',
-        timeRange: '18:25 - Present',
-        type: 'progression',
-        summary: 'Governor Shaktikanta Das address telecast live from RBI Mumbai headquarters.',
-      },
-    ],
-    quotes: [
-      {
-        id: 'qw-1',
-        speaker: 'Shaktikanta Das',
-        role: 'RBI Governor',
-        timestamp: '18:01:09',
-        text: 'The Indian financial sector remains resilient with strong capital buffers. Inflation is moderating into our targeted four percent band.',
-        audioDuration: '0:34',
-      },
-    ],
-  },
-};
-
 export const StoryContextView: React.FC<ModuleViewProps> = () => {
-  const { sendDispatchToDisplayStudio } = useBroadcastStore();
+  const {
+    activeStoryId,
+    setActiveStoryId,
+    liveEvents,
+    fieldDispatches,
+    sendDispatchToDisplayStudio,
+    jumpToBroadcastMoment,
+    setActiveModuleId,
+  } = useBroadcastStore();
+  const { t } = useI18n();
 
-  const [selectedStoryId, setSelectedStoryId] = useState<string>('story-1');
-  const [activeStory, setActiveStory] = useState<StoryData>(STORIES_STORE['story-1']);
-  const [selectedSegmentId, setSelectedSegmentId] = useState<string>('seg-3');
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, StoryStatus>>({});
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string>('');
   const [playingQuoteId, setPlayingQuoteId] = useState<string | null>(null);
 
-  const handleSelectStory = (storyId: string) => {
-    setSelectedStoryId(storyId);
-    const story = STORIES_STORE[storyId];
-    setActiveStory(story);
-    setSelectedSegmentId(story.timelineSegments[0]?.id || '');
-  };
+  const activeStory =
+    STORY_CONTEXT_RECORDS[activeStoryId] || STORY_CONTEXT_RECORDS['story-transit'];
+  const currentStatus = statusOverrides[activeStory.id] || activeStory.status;
 
-  const handleStatusChange = (newStatus: StoryStatus) => {
-    setActiveStory((prev) => ({ ...prev, status: newStatus }));
+  const linkedEvents = useMemo(
+    () =>
+      liveEvents.filter(
+        (ev) => ev.storyId === activeStory.id || ev.presetId === activeStory.presetId
+      ),
+    [liveEvents, activeStory.id, activeStory.presetId]
+  );
+
+  const linkedDispatches = useMemo(
+    () => fieldDispatches.filter((d) => d.storyId === activeStory.id),
+    [fieldDispatches, activeStory.id]
+  );
+
+  const handleToggleQuoteAudio = (
+    quoteId: string,
+    text: string,
+    language: 'en-IN' | 'hi-IN' | 'kn-IN'
+  ) => {
+    if (playingQuoteId === quoteId) {
+      broadcastAudioEngine.stopSpeech();
+      setPlayingQuoteId(null);
+    } else {
+      setPlayingQuoteId(quoteId);
+      broadcastAudioEngine.speakSegment(text, 'reporter', language, () => {
+        setPlayingQuoteId((prev) => (prev === quoteId ? null : prev));
+      });
+    }
   };
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto select-none font-sans">
-      {/* A. STORY HEADER */}
-      <div className="p-4 bg-[#FFFFFF] border border-[#D9D4C7] rounded-xl space-y-3 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Story Selector & Headline */}
-          <div className="space-y-1.5 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#78838D]">Select News Dossier:</span>
+    <div className="space-y-4 max-w-[1560px] mx-auto font-sans">
+      {/* Story Masthead Card */}
+      <div className="p-4 sm:p-5 bg-[#101724] border border-[#222E42] rounded-xl space-y-3 shadow-md">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-2 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs text-[#94A3B8]">{t.story.selectDossier}:</span>
               <select
-                value={selectedStoryId}
-                onChange={(e) => handleSelectStory(e.target.value)}
-                className="bg-[#F3F0E8] text-xs font-semibold text-[#167D78] border border-[#D9D4C7] rounded-lg px-2.5 py-1 outline-none cursor-pointer focus:border-[#167D78]"
+                aria-label={t.story.selectDossier}
+                value={activeStory.id}
+                onChange={(e) => {
+                  setActiveStoryId(e.target.value);
+                  setSelectedSegmentId('');
+                }}
+                className="bg-[#0B111C] text-xs font-semibold text-[#14B8A6] border border-[#222E42] rounded-lg px-2.5 py-1.5 outline-none cursor-pointer focus:border-[#14B8A6]"
               >
-                <option value="story-1">Namma Metro Phase 3 (₹15,611 Cr Clearance)</option>
-                <option value="story-2">Parliament Data Bill & RBI Rate Decision</option>
+                {Object.values(STORY_CONTEXT_RECORDS).map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.headline}
+                  </option>
+                ))}
               </select>
+              <Badge variant="saffron" size="sm">
+                {t.story.demoContextTag}
+              </Badge>
             </div>
-            <h2 className="text-lg font-serif font-bold text-[#101820] tracking-tight">
+
+            <h1 className="text-lg sm:text-xl font-serif font-bold text-[#F8FAFC] tracking-tight">
               {activeStory.headline}
-            </h2>
+            </h1>
           </div>
 
-          {/* Interactive Lifecycle Status Buttons */}
-          <div className="flex items-center gap-1.5 p-1 bg-[#F3F0E8] rounded-lg border border-[#D9D4C7] shrink-0">
-            <span className="text-[11px] text-[#78838D] px-2 font-mono">STATUS:</span>
-            {(['ACTIVE', 'INTERRUPTED', 'RESUMED'] as const).map((st) => (
-              <button
-                key={st}
-                onClick={() => handleStatusChange(st)}
-                className={`text-xs px-2.5 py-1 rounded font-mono font-medium transition-all cursor-pointer ${
-                  activeStory.status === st
-                    ? st === 'ACTIVE'
-                      ? 'bg-[#167D78] text-white shadow-xs'
-                      : st === 'INTERRUPTED'
-                      ? 'bg-[#C9423A] text-white shadow-xs'
-                      : 'bg-[#E6A23C] text-[#101820] font-bold shadow-xs'
-                    : 'text-[#65717D] hover:bg-[#EAE5D9]'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() =>
+                jumpToBroadcastMoment(activeStory.presetId, activeStory.originTimeSeconds)
+              }
+              icon={<ArrowLeftIcon size={13} />}
+            >
+              {t.story.returnToBroadcast}
+            </Button>
+
+            {/* Lifecycle Status Switcher */}
+            <div className="flex items-center gap-1 p-1 bg-[#0B111C] rounded-lg border border-[#222E42]">
+              {(['ACTIVE', 'INTERRUPTED', 'RESUMED'] as const).map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusOverrides((prev) => ({ ...prev, [activeStory.id]: st }))}
+                  className={`text-[11px] px-2.5 py-1 rounded font-mono font-semibold transition-all cursor-pointer ${
+                    currentStatus === st
+                      ? st === 'ACTIVE'
+                        ? 'bg-[#14B8A6] text-[#090E17]'
+                        : st === 'INTERRUPTED'
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-[#F59E0B] text-[#090E17]'
+                      : 'text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {st === 'ACTIVE'
+                    ? t.story.statusActive
+                    : st === 'INTERRUPTED'
+                      ? t.story.statusInterrupted
+                      : t.story.statusResumed}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Dossier Metadata Strip */}
-        <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-[#D9D4C7] text-xs text-[#78838D]">
+        {/* Metadata Strip */}
+        <div className="flex flex-wrap items-center gap-4 pt-2.5 border-t border-[#222E42] text-xs text-[#94A3B8]">
           <div className="flex items-center gap-1.5 font-mono">
-            <ClockIcon size={13} className="text-[#167D78]" />
-            <span className="text-[#65717D]">Total Airtime:</span>
-            <span className="font-semibold text-[#101820]">{activeStory.totalAirtime}</span>
+            <ClockIcon size={13} className="text-[#14B8A6]" />
+            <span>{t.story.totalAirtime}:</span>
+            <span className="font-semibold text-[#F8FAFC]">{activeStory.totalAirtime}</span>
           </div>
 
           <div className="flex items-center gap-1.5 font-mono">
-            <span className="text-[#65717D]">Interruption Duration:</span>
+            <span>{t.story.interruptionDuration}:</span>
             <span
               className={`font-semibold ${
-                activeStory.interruptionDuration !== 'None'
-                  ? 'text-[#C9423A]'
-                  : 'text-[#167D78]'
+                activeStory.interruptionDuration !== 'None' ? 'text-[#EF4444]' : 'text-[#10B981]'
               }`}
             >
-              {activeStory.interruptionDuration}
+              {activeStory.interruptionDuration === 'None'
+                ? '—'
+                : activeStory.interruptionDuration}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="text-[#65717D]">Personnel:</span>
-            <span className="text-[#101820] font-medium">{activeStory.personnel.join(' • ')}</span>
+            <span>{t.story.personnel}:</span>
+            <span className="text-[#E2E8F0] font-medium">{activeStory.personnel.join(' • ')}</span>
           </div>
         </div>
       </div>
 
-      {/* B. THREE-PHASE VISUAL TIMELINE */}
-      <Card
-        title="Visual Story Progression Timeline"
-        subtitle="Progression, Interruption & Resumption Axis"
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {activeStory.timelineSegments.map((seg, idx) => {
-              const isSelected = selectedSegmentId === seg.id;
-              const isInterruption = seg.type === 'interruption';
-              const isResumption = seg.type === 'resumption';
+      {/* Visual Story Progression & Interruption Timeline */}
+      <Card title={t.story.visualTimeline} subtitle={t.story.subtitle}>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {activeStory.timelineSegments.map((seg, idx) => {
+            const isSelected =
+              selectedSegmentId === seg.id ||
+              (!selectedSegmentId && idx === activeStory.timelineSegments.length - 1);
+            const isInterruption = seg.type === 'interruption';
+            const isResumption = seg.type === 'resumption';
 
+            return (
+              <div
+                key={seg.id}
+                onClick={() => setSelectedSegmentId(seg.id)}
+                className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                  isSelected
+                    ? isInterruption
+                      ? 'bg-[#DC2626]/10 border-[#DC2626] ring-1 ring-[#DC2626]/40'
+                      : 'bg-[#161F30] border-[#14B8A6] ring-1 ring-[#14B8A6]/40'
+                    : 'bg-[#0B111C] border-[#222E42] hover:border-[#32435E]'
+                }`}
+              >
+                <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#222E42]">
+                  <span className="font-mono text-[11px] font-bold text-[#94A3B8]">
+                    {t.story.phaseLabel} 0{idx + 1}
+                  </span>
+                  <Badge
+                    variant={
+                      isInterruption ? 'alert' : isResumption ? 'approved' : 'neutral'
+                    }
+                    size="sm"
+                  >
+                    {seg.type.toUpperCase()}
+                  </Badge>
+                </div>
+
+                <h4 className="font-semibold text-sm text-[#F8FAFC]">{seg.label}</h4>
+                <span className="font-mono text-xs text-[#22D3EE] block mt-0.5">
+                  {seg.timeRange}
+                </span>
+                <p className="text-xs text-[#CBD5E1] mt-2 leading-relaxed">{seg.summary}</p>
+
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    jumpToBroadcastMoment(activeStory.presetId, seg.seekSeconds);
+                  }}
+                  className="mt-2.5 text-[11px] font-mono text-[#14B8A6] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RadioIcon size={11} />
+                  <span>
+                    {t.live.jumpToMoment} @ {seg.seekSeconds}s →
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Related Stories & Historical Context Linking */}
+      <Card
+        title={t.story.relatedContextTitle}
+        subtitle={t.story.relatedContextSubtitle}
+        badge={<Badge variant="outline" size="sm">{t.story.relatedDossiers}</Badge>}
+      >
+        <div className="space-y-3">
+          <div className="p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 space-y-1.5">
+            <div className="flex items-center gap-2 text-[#FBBF24]">
+              <ClockIcon size={15} />
+              <span className="font-semibold uppercase text-[11px] font-mono">
+                {t.story.historicalContext}
+              </span>
+            </div>
+            <p className="text-[#F8FAFC] leading-relaxed text-[13px]">
+              {activeStory.historicalContext}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {activeStory.relatedStories.map((relation) => {
+              const related = STORY_CONTEXT_RECORDS[relation.storyId];
+              if (!related) return null;
               return (
                 <div
-                  key={seg.id}
-                  onClick={() => setSelectedSegmentId(seg.id)}
-                  className={`p-3.5 rounded-xl border transition-all cursor-pointer relative overflow-hidden ${
-                    isSelected
-                      ? isInterruption
-                        ? 'bg-[#C9423A]/10 border-[#C9423A] ring-1 ring-[#C9423A]'
-                        : isResumption
-                        ? 'bg-[#167D78]/10 border-[#167D78] ring-1 ring-[#167D78]'
-                        : 'bg-[#FAF8F3] border-[#167D78] ring-1 ring-[#167D78]'
-                      : 'bg-[#FFFFFF] border-[#D9D4C7] hover:border-[#78838D]'
-                  }`}
+                  key={relation.storyId}
+                  className="p-3.5 rounded-xl bg-[#0B111C] border border-[#222E42] space-y-2.5 hover:border-[#32435E] transition-colors"
                 >
-                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#D9D4C7]">
-                    <span className="font-mono text-[11px] font-bold text-[#78838D]">
-                      PHASE 0{idx + 1}
-                    </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="font-semibold text-sm text-[#F8FAFC] leading-snug">
+                      {related.headline}
+                    </h4>
                     <Badge
                       variant={
-                        isInterruption
-                          ? 'critical'
-                          : isResumption
-                          ? 'approved'
-                          : 'neutral'
+                        related.status === 'INTERRUPTED'
+                          ? 'alert'
+                          : related.status === 'RESUMED'
+                            ? 'saffron'
+                            : 'teal'
                       }
                       size="sm"
                     >
-                      {seg.type.toUpperCase()}
+                      {related.status}
                     </Badge>
                   </div>
 
-                  <h4 className="font-bold text-sm text-[#101820] tracking-tight">
-                    {seg.label}
-                  </h4>
-                  <span className="font-mono text-xs text-[#78838D] block mt-0.5">
-                    {seg.timeRange}
-                  </span>
+                  <p className="text-xs text-[#CBD5E1] leading-relaxed">{relation.relation}</p>
 
-                  <p className="text-xs text-[#65717D] mt-2 leading-relaxed">
-                    {seg.summary}
-                  </p>
+                  <div className="space-y-1">
+                    <span className="text-[10px] uppercase font-mono text-[#64748B]">
+                      {t.story.linkedEntities}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {relation.sharedEntities.map((ent) => (
+                        <span
+                          key={ent}
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#101724] border border-[#222E42] text-[#2DD4BF]"
+                        >
+                          {ent}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#222E42]">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setActiveStoryId(related.id);
+                        setSelectedSegmentId('');
+                      }}
+                      icon={<LayersIcon size={12} />}
+                    >
+                      {t.story.openDossier}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setActiveModuleId('broadcast-memory')}
+                      icon={<DatabaseIcon size={12} />}
+                      className="text-[#22D3EE]"
+                    >
+                      {t.story.openInArchive}
+                    </Button>
+                  </div>
                 </div>
               );
             })}
@@ -302,119 +331,192 @@ export const StoryContextView: React.FC<ModuleViewProps> = () => {
         </div>
       </Card>
 
-      {/* C. NARRATIVE DELTA & VERIFIED SOUNDBITES */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left: Narrative Delta (7 cols) */}
+      {/* Main Content Grid: Continuity + Entities (7 cols) | Soundbites + Live Links (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-7 space-y-4">
-          <Card
-            title="Narrative Delta Analysis"
-            subtitle="Before vs. During Interruption vs. Resumption"
-          >
+          <Card title={t.story.narrativeDelta} subtitle={activeStory.channels.join(' • ')}>
             <div className="space-y-3 text-xs">
-              {/* 1. Before */}
-              <div className="p-3.5 rounded-xl bg-[#FAF8F3] border border-[#D9D4C7] space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2Icon size={15} className="text-[#78838D]" />
-                  <span className="font-semibold text-[#101820] uppercase text-[11px] font-mono">
-                    1. Established Narrative Before Interruption
+              <div className="p-3.5 rounded-xl bg-[#0B111C] border border-[#222E42] space-y-1.5">
+                <div className="flex items-center gap-2 text-[#94A3B8]">
+                  <CheckCircle2Icon size={15} />
+                  <span className="font-semibold uppercase text-[11px] font-mono">
+                    {t.story.beforeInterruption}
                   </span>
                 </div>
-                <p className="text-[#101820] leading-relaxed">
+                <p className="text-[#E2E8F0] leading-relaxed text-[13px]">
                   {activeStory.narrativeBefore}
                 </p>
               </div>
 
-              {/* 2. Changed During */}
-              <div className="p-3.5 rounded-xl bg-[#E6A23C]/10 border border-[#E6A23C]/40 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <AlertTriangleIcon size={15} className="text-[#E6A23C]" />
-                  <span className="font-semibold text-[#96630E] uppercase text-[11px] font-mono">
-                    2. New Facts Received During Interruption
+              <div className="p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#FBBF24]">
+                  <AlertTriangleIcon size={15} />
+                  <span className="font-semibold uppercase text-[11px] font-mono">
+                    {t.story.duringInterruption}
                   </span>
                 </div>
-                <p className="text-[#101820] leading-relaxed font-medium">
+                <p className="text-[#F8FAFC] leading-relaxed text-[13px] font-medium">
                   {activeStory.newInfoReceived}
                 </p>
               </div>
 
-              {/* 3. Synthesized Resumption */}
-              <div className="p-3.5 rounded-xl bg-[#167D78]/10 border border-[#167D78]/40 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2Icon size={15} className="text-[#167D78]" />
-                  <span className="font-semibold text-[#167D78] uppercase text-[11px] font-mono">
-                    3. Synthesized Narrative Upon Resumption
+              <div className="p-3.5 rounded-xl bg-[#14B8A6]/10 border border-[#14B8A6]/35 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#2DD4BF]">
+                  <CheckCircle2Icon size={15} />
+                  <span className="font-semibold uppercase text-[11px] font-mono">
+                    {t.story.resumptionSynthesis}
                   </span>
                 </div>
-                <p className="text-[#101820] leading-relaxed">
+                <p className="text-[#F8FAFC] leading-relaxed text-[13px]">
                   {activeStory.narrativeResumption}
                 </p>
               </div>
             </div>
           </Card>
+
+          {/* Key Entities + Linked Field Dispatches */}
+          <Card title={t.story.extractedEntities} subtitle={`${activeStory.entities.length} ${t.story.indexedCount}`}>
+            <div className="flex flex-wrap gap-2">
+              {activeStory.entities.map((ent, i) => (
+                <div
+                  key={i}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B111C] border border-[#222E42] text-xs font-mono flex items-center gap-2"
+                >
+                  <span className="text-[#F59E0B] font-semibold">{ent.type}</span>
+                  <span className="text-[#F8FAFC]">{ent.text}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
         </div>
 
-        {/* Right: Key Quotes & Soundbites (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
+          {/* Verified Soundbites */}
           <Card
-            title="Verified Quotes & Soundbites"
-            subtitle={`${activeStory.quotes.length} source soundbites`}
+            title={t.story.verifiedSoundbites}
+            subtitle={`${activeStory.quotes.length} ${t.story.clipsCount}`}
           >
             <div className="space-y-3 text-xs">
               {activeStory.quotes.map((quote) => {
                 const isPlaying = playingQuoteId === quote.id;
-
                 return (
                   <div
                     key={quote.id}
-                    className="p-3 rounded-xl bg-[#FAF8F3] border border-[#D9D4C7] space-y-2 hover:border-[#167D78] transition-colors"
+                    className="p-3.5 rounded-xl bg-[#0B111C] border border-[#222E42] space-y-2 hover:border-[#32435E] transition-colors"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[#101820]">{quote.speaker}</span>
-                        <span className="text-[#78838D] text-[11px]">({quote.role})</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold text-[#F8FAFC] truncate">
+                          {quote.speaker}
+                        </span>
+                        <span className="text-[#94A3B8] text-[11px] truncate">({quote.role})</span>
                       </div>
-                      <span className="font-mono text-[#78838D] text-[11px]">{quote.timestamp}</span>
+                      <span className="font-mono text-[#64748B] text-[11px] shrink-0">
+                        {quote.timestamp}
+                      </span>
                     </div>
 
-                    <p className="text-[#101820] italic leading-relaxed text-xs">
+                    <p className="text-[#F8FAFC] leading-relaxed text-[13px] select-text">
                       "{quote.text}"
                     </p>
 
-                    <div className="flex items-center justify-between pt-1 border-t border-[#D9D4C7]">
-                      {/* Audio Playback button */}
-                      <button
-                        onClick={() => setPlayingQuoteId(isPlaying ? null : quote.id)}
-                        className="flex items-center gap-1.5 text-xs text-[#167D78] hover:text-[#12635F] px-2 py-1 rounded bg-[#FFFFFF] border border-[#D9D4C7] cursor-pointer"
-                      >
-                        {isPlaying ? <PauseIcon size={11} /> : <PlayIcon size={11} />}
-                        <span className="font-mono text-[11px] font-bold">{quote.audioDuration} Soundbite</span>
-                      </button>
+                    {quote.englishTranslation && (
+                      <p className="text-[11px] text-[#94A3B8] border-l-2 border-[#14B8A6] pl-2">
+                        [{t.live.asrTranslationBadge}] {quote.englishTranslation}
+                      </p>
+                    )}
 
-                      {/* Send to Display Studio */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#222E42]">
                       <button
                         onClick={() =>
-                          sendDispatchToDisplayStudio({
-                            id: `quote-${quote.id}`,
-                            reporterId: 'rep-quote',
-                            reporterName: quote.speaker,
-                            location: 'Story Context / Vidhana Soudha',
-                            timestamp: quote.timestamp,
-                            storyTag: activeStory.headline.slice(0, 36),
-                            summary: quote.text.slice(0, 48),
-                            textUpdate: quote.text,
-                            status: 'active',
-                          })
+                          handleToggleQuoteAudio(quote.id, quote.text, quote.language)
                         }
-                        className="text-[11px] text-[#65717D] hover:text-[#167D78] flex items-center gap-1 cursor-pointer"
-                        title="Send quote to Display Studio as lower-third graphic"
+                        className="flex items-center gap-1.5 text-xs text-[#14B8A6] hover:text-[#2DD4BF] px-2.5 py-1 rounded bg-[#101724] border border-[#222E42] cursor-pointer"
+                      >
+                        {isPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
+                        <span className="font-mono text-[11px] font-semibold">
+                          {isPlaying ? t.live.pause : `${quote.audioDuration} ${t.live.play}`}
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={() =>
+                          sendDispatchToDisplayStudio(
+                            {
+                              id: `quote-${quote.id}`,
+                              reporterId: 'rep-quote',
+                              reporterName: quote.speaker,
+                              location: quote.role,
+                              timestamp: quote.timestamp,
+                              storyId: activeStory.id,
+                              storyTag: activeStory.headline.slice(0, 34),
+                              summary: quote.text.slice(0, 60),
+                              textUpdate: quote.englishTranslation || quote.text,
+                              status: 'active',
+                              isSimulated: true,
+                            },
+                            'lower-third',
+                            true
+                          )
+                        }
+                        className="text-xs text-[#CBD5E1] hover:text-[#14B8A6] flex items-center gap-1 cursor-pointer"
                       >
                         <TvIcon size={12} />
-                        <span>Send to Display Studio</span>
+                        <span>{t.story.sendToDisplayStudio}</span>
                       </button>
                     </div>
                   </div>
                 );
               })}
+            </div>
+          </Card>
+
+          {/* Session Events + Linked Field Updates */}
+          <Card
+            title={t.story.linkedLiveEvents}
+            subtitle={`${linkedEvents.length} ${t.story.eventsCount} • ${linkedDispatches.length} ${t.story.dispatchesCount}`}
+          >
+            <div className="space-y-2.5 text-xs">
+              {linkedEvents.slice(0, 4).map((ev) => (
+                <div
+                  key={ev.id}
+                  className="p-2.5 rounded-lg bg-[#0B111C] border border-[#222E42] flex items-start justify-between gap-2"
+                >
+                  <div className="space-y-0.5">
+                    <span className="font-semibold text-[#F8FAFC] block">{ev.title}</span>
+                    <span className="text-[11px] text-[#94A3B8] block">{ev.description}</span>
+                  </div>
+                  {typeof ev.timeSeconds === 'number' && (
+                    <button
+                      onClick={() => jumpToBroadcastMoment(activeStory.presetId, ev.timeSeconds!)}
+                      className="text-[11px] font-mono text-[#22D3EE] hover:underline shrink-0 cursor-pointer"
+                    >
+                      {ev.timeSeconds}s →
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              {linkedDispatches.map((disp) => (
+                <div
+                  key={disp.id}
+                  className="p-2.5 rounded-lg bg-[#161F30] border border-[#222E42] flex items-start justify-between gap-2"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#F59E0B] font-semibold">
+                      <MapPinIcon size={11} />
+                      <span>{disp.reporterName}</span>
+                    </div>
+                    <p className="text-[#CBD5E1]">{disp.summary}</p>
+                  </div>
+                  <button
+                    onClick={() => setActiveModuleId('field-connect')}
+                    className="text-[11px] text-[#14B8A6] hover:underline shrink-0 cursor-pointer"
+                  >
+                    {t.story.fieldLink} →
+                  </button>
+                </div>
+              ))}
             </div>
           </Card>
         </div>

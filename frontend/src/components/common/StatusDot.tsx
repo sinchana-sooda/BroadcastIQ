@@ -35,17 +35,17 @@ export const StatusDot: React.FC<StatusDotProps> = ({
   }[size];
 
   const colorClasses: Record<StatusDotType, string> = {
-    active: 'bg-[#167D78]',
-    approved: 'bg-[#167D78]',
-    alert: 'bg-[#C9423A]',
-    critical: 'bg-[#C9423A]',
-    standby: 'bg-[#E6A23C]',
-    warning: 'bg-[#E6A23C]',
-    disconnected: 'bg-[#78838D]',
-    brand: 'bg-[#167D78]',
-    teal: 'bg-[#167D78]',
-    cyan: 'bg-[#167D78]',
-    saffron: 'bg-[#E6A23C]',
+    active: 'bg-[#14B8A6]',
+    approved: 'bg-[#10B981]',
+    alert: 'bg-[#EF4444]',
+    critical: 'bg-[#EF4444]',
+    standby: 'bg-[#F59E0B]',
+    warning: 'bg-[#F59E0B]',
+    disconnected: 'bg-[#64748B]',
+    brand: 'bg-[#14B8A6]',
+    teal: 'bg-[#14B8A6]',
+    cyan: 'bg-[#22D3EE]',
+    saffron: 'bg-[#F59E0B]',
   };
 
   const isPulsing =

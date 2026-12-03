@@ -1,6 +1,7 @@
 import React from 'react';
 import { BROADCAST_MODULES, type ModuleId } from '../../types/modules.ts';
 import { useBroadcastStore } from '../../services/broadcastStore.tsx';
+import { useI18n } from '../../i18n/I18nContext.tsx';
 import {
   LayoutGridIcon,
   RadioIcon,
@@ -20,11 +21,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectModule,
 }) => {
   const { pendingApprovalsCount, activeDispatchesCount } = useBroadcastStore();
+  const { t } = useI18n();
+
+  const getLocalizedModuleMeta = (id: ModuleId) => {
+    switch (id) {
+      case 'command-center':
+        return { name: t.modules.commandCenterName, tagline: t.modules.commandCenterTagline };
+      case 'realtime-intelligence':
+        return { name: t.modules.liveIntelligenceName, tagline: t.modules.liveIntelligenceTagline };
+      case 'story-context':
+        return { name: t.modules.storyContextName, tagline: t.modules.storyContextTagline };
+      case 'field-connect':
+        return { name: t.modules.fieldConnectName, tagline: t.modules.fieldConnectTagline };
+      case 'display-engine':
+        return { name: t.modules.displayStudioName, tagline: t.modules.displayStudioTagline };
+      case 'broadcast-memory':
+        return { name: t.modules.broadcastMemoryName, tagline: t.modules.broadcastMemoryTagline };
+    }
+  };
 
   const getModuleIcon = (iconName: string, active: boolean) => {
     const iconClass = active
-      ? 'text-[#E6A23C]'
-      : 'text-[#8E98A0] group-hover:text-[#F3F0E8] transition-colors';
+      ? 'text-[#14B8A6]'
+      : 'text-[#94A3B8] group-hover:text-[#F8FAFC] transition-colors';
 
     switch (iconName) {
       case 'LayoutGrid':
@@ -45,13 +64,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="w-[60px] bg-[#101820] border-r border-[#23313E] flex flex-col items-center py-3 select-none shrink-0 z-30">
+    <aside className="w-full sm:w-[64px] bg-[#0B111C] border-r border-[#222E42] flex sm:flex-col items-center py-1.5 sm:py-3 px-2 sm:px-0 select-none shrink-0 z-30 overflow-x-auto sm:overflow-visible newsroom-panel">
       {/* Primary Navigation Rail */}
-      <nav className="flex-1 w-full flex flex-col items-center gap-2">
+      <nav className="flex-1 w-full flex flex-row sm:flex-col items-center justify-around sm:justify-start gap-1.5 sm:gap-2.5" aria-label={t.commandBar.studioModules}>
         {BROADCAST_MODULES.map((module) => {
           const isActive = activeModuleId === module.id;
+          const meta = getLocalizedModuleMeta(module.id);
 
-          // Notification Badges
           const badgeCount =
             module.id === 'field-connect'
               ? activeDispatchesCount
@@ -60,31 +79,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : 0;
 
           return (
-            <div key={module.id} className="relative group flex justify-center w-full">
+            <div key={module.id} className="relative group flex justify-center sm:w-full">
               <button
                 onClick={() => onSelectModule(module.id)}
-                className={`relative w-11 h-11 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[#17222B] border border-[#23313E] text-[#E6A23C] shadow-xs'
-                    : 'text-[#8E98A0] hover:bg-[#17222B]/70 hover:text-[#F3F0E8]'
+                    ? 'bg-[#161F30] border border-[#14B8A6]/50 text-[#14B8A6] shadow-xs'
+                    : 'text-[#94A3B8] hover:bg-[#161F30] hover:text-[#F8FAFC]'
                 }`}
-                aria-label={module.name}
+                aria-label={meta.name}
+                aria-current={isActive ? 'page' : undefined}
               >
-                {/* Active Indicator Bar on Left Edge */}
+                {/* Active Indicator Bar */}
                 {isActive && (
-                  <span className="absolute -left-[5px] top-2.5 bottom-2.5 w-1 rounded-r-full bg-[#E6A23C]" />
+                  <span className="hidden sm:block absolute -left-[6px] top-2.5 bottom-2.5 w-1 rounded-r-full bg-[#14B8A6]" />
                 )}
 
-                {/* Module Icon */}
                 {getModuleIcon(module.iconName, isActive)}
 
-                {/* Dynamic Notification Badge */}
                 {badgeCount > 0 && (
                   <span
                     className={`absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 text-[10px] font-mono font-bold rounded-full flex items-center justify-center ${
                       module.id === 'display-engine'
-                        ? 'bg-[#E6A23C] text-[#101820]'
-                        : 'bg-[#167D78] text-white'
+                        ? 'bg-[#F59E0B] text-[#090E17]'
+                        : 'bg-[#14B8A6] text-[#090E17]'
                     }`}
                   >
                     {badgeCount}
@@ -92,11 +110,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </button>
 
-              {/* Tooltip on Hover */}
-              <div className="absolute left-[68px] top-1/2 -translate-y-1/2 hidden group-hover:flex items-center z-50 pointer-events-none">
-                <div className="bg-[#101820] border border-[#23313E] text-[#F3F0E8] text-xs font-medium px-2.5 py-1.5 rounded-lg shadow-xl whitespace-nowrap">
-                  <div className="font-semibold text-xs text-[#F3F0E8]">{module.name}</div>
-                  <div className="text-[10px] text-[#8E98A0] font-sans">{module.tagline}</div>
+              {/* Desktop Hover Tooltip */}
+              <div className="hidden sm:group-hover:flex absolute left-[72px] top-1/2 -translate-y-1/2 items-center z-50 pointer-events-none">
+                <div className="bg-[#101724] border border-[#32435E] text-[#F8FAFC] text-xs font-medium px-3 py-2 rounded-lg shadow-2xl whitespace-nowrap">
+                  <div className="font-semibold text-xs text-[#F8FAFC]">{meta.name}</div>
+                  <div className="text-[11px] text-[#94A3B8] font-sans mt-0.5">{meta.tagline}</div>
                 </div>
               </div>
             </div>
@@ -104,9 +122,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Indian Bureau Desk Emblem at Bottom */}
-      <div className="w-8 h-8 rounded-lg bg-[#17222B] border border-[#23313E] flex items-center justify-center text-[10px] font-mono font-bold text-[#167D78]">
-        IN
+      {/* Station Desk Indicator */}
+      <div className="hidden sm:flex w-9 h-8 rounded-lg bg-[#0B111C] border border-[#222E42] items-center justify-center text-[10px] font-mono font-bold text-[#14B8A6]">
+        PCR
       </div>
     </aside>
   );

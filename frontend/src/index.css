@@ -1,39 +1,40 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #F3F0E8;
-  --color-canvas-dark: #101820;
-  --color-ink: #101820;
-  --color-ivory: #F3F0E8;
-  --color-panel-light: #FFFFFF;
-  --color-panel-dark: #101820;
-  --color-panel-dark-secondary: #17222B;
-  --color-border-light: #D9D4C7;
-  --color-border-dark: #23313E;
-  --color-teal: #167D78;
-  --color-teal-hover: #12635F;
-  --color-saffron: #E6A23C;
-  --color-breaking: #C9423A;
-  --color-slate: #78838D;
-  --color-text-primary: #101820;
-  --color-text-secondary: #65717D;
-  --color-text-muted: #8E98A0;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-serif: 'Newsreader', Georgia, Cambria, 'Times New Roman', serif;
+  --color-canvas: #090E17;
+  --color-surface: #101724;
+  --color-surface-elevated: #161F30;
+  --color-surface-inset: #0B111C;
+  --color-border-subtle: #222E42;
+  --color-border-strong: #32435E;
+  --color-teal: #14B8A6;
+  --color-teal-hover: #0D9488;
+  --color-cyan-live: #22D3EE;
+  --color-amber: #F59E0B;
+  --color-breaking: #DC2626;
+  --color-breaking-bright: #EF4444;
+  --color-approved: #10B981;
+  --color-text-primary: #F8FAFC;
+  --color-text-body: #CBD5E1;
+  --color-text-secondary: #94A3B8;
+  --color-text-muted: #64748B;
+
+  --font-sans: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Kannada', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Newsreader', 'Noto Sans Devanagari', 'Noto Sans Kannada', Georgia, serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root {
-  --canvas-bg: #F3F0E8;
-  --ink-primary: #101820;
-  --teal-muted: #167D78;
-  --saffron-amber: #E6A23C;
-  --breaking-red: #C9423A;
-  --slate-grey: #78838D;
-  --panel-dark: #101820;
-  --panel-light: #FFFFFF;
-  --border-light: #D9D4C7;
-  --border-dark: #23313E;
+  color-scheme: dark;
+  --canvas-bg: #090E17;
+  --panel-surface: #101724;
+  --panel-elevated: #161F30;
+  --border-subtle: #222E42;
+  --teal-primary: #14B8A6;
+  --cyan-live: #22D3EE;
+  --breaking-red: #DC2626;
+  --amber-alert: #F59E0B;
+  --approved-green: #10B981;
 }
 
 html,
@@ -43,32 +44,192 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background-color: #F3F0E8;
-  color: #101820;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: #090E17;
+  color: #F8FAFC;
+  font-family: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Kannada', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Editorial and Monitoring Scrollbars */
+/* Broadcast Control Room Scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: #090E17;
 }
 ::-webkit-scrollbar-thumb {
-  background: #D9D4C7;
+  background: #222E42;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #78838D;
+  background: #334663;
 }
 
-.dark-scroll::-webkit-scrollbar-thumb {
-  background: #23313E;
+/* Accessible Focus Outlines */
+:focus-visible {
+  outline: 2px solid #14B8A6;
+  outline-offset: 2px;
 }
-.dark-scroll::-webkit-scrollbar-thumb:hover {
-  background: #3B4D5E;
+
+/* Subtle Ticker Marquee for Live Broadcast Canvas */
+@keyframes broadcast-ticker {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-broadcast-ticker {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: broadcast-ticker 28s linear infinite;
+}
+
+.animate-broadcast-ticker:hover {
+  animation-play-state: paused;
+}
+
+/* Premium Newsroom Design Tokens & Utilities */
+.newsroom-surface {
+  background-color: #090E17;
+}
+.newsroom-panel {
+  background-color: #101724;
+}
+.newsroom-panel-elevated {
+  background-color: #161F30;
+}
+.newsroom-border {
+  border-color: #222E42;
+}
+.newsroom-border-strong {
+  border-color: #32435E;
+}
+.newsroom-text-primary {
+  color: #F8FAFC;
+}
+.newsroom-text-body {
+  color: #CBD5E1;
+}
+.newsroom-text-secondary {
+  color: #94A3B8;
+}
+.newsroom-text-muted {
+  color: #64748B;
+}
+
+/* Premium broadcast typography scale */
+.text-display {
+  font-family: 'Newsreader', 'Noto Sans Devanagari', 'Noto Sans Kannada', Georgia, serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.text-editorial {
+  font-family: 'Newsreader', 'Noto Sans Devanagari', 'Noto Sans Kannada', Georgia, serif;
+  font-weight: 600;
+}
+
+/* Live indicator pulse animation */
+@keyframes live-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+.animate-live-pulse {
+  animation: live-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Breaking news flash */
+@keyframes breaking-flash {
+  0%, 100% {
+    background-color: #DC2626;
+    color: #ffffff;
+  }
+  50% {
+    background-color: #EF4444;
+    color: #ffffff;
+  }
+}
+.animate-breaking-flash {
+  animation: breaking-flash 1.5s infinite;
+}
+
+/* Subtle depth shadows for newsroom panels */
+.newsroom-shadow {
+  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(20, 184, 166, 0.08);
+}
+.newsroom-shadow-lg {
+  box-shadow: 0 8px 40px -8px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(20, 184, 166, 0.1);
+}
+
+/* Broadcast safe area guides */
+.title-safe-80 {
+  padding: calc(100vh * 0.10);
+  padding-inline: calc(100vw * 0.10);
+}
+.action-safe-90 {
+  padding: calc(100vh * 0.05);
+  padding-inline: calc(100vw * 0.05);
+}
+
+/* Indian script typography support */
+.lang-kn, .lang-hi, .lang-mr, .lang-bn {
+  font-family: 'Noto Sans Devanagari', 'Noto Sans Kannada', 'Inter', sans-serif;
+}
+.lang-kn {
+  font-family: 'Noto Sans Kannada', 'Noto Sans Devanagari', 'Inter', sans-serif;
+}
+
+/* Smooth page transitions */
+.fade-in {
+  animation: fadeIn 0.3s ease-out forwards;
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Glass panel alternative: subtle elevated panel */
+.newsroom-elevated {
+  background: #161F30;
+  border: 1px solid #222E42;
+  position: relative;
+}
+.newsroom-elevated::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(20, 184, 166, 0.3), transparent);
+}
+
+/* Broadcast red alert banner */
+.breaking-banner-red {
+  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
+  color: #ffffff;
+}
+
+/* Premium button states */
+.btn-broadcast-primary {
+  background: #14B8A6;
+  color: #090E17;
+}
+.btn-broadcast-primary:hover {
+  background: #0D9488;
+}
+.btn-broadcast-breaking {
+  background: #DC2626;
+  color: #ffffff;
+}
+.btn-broadcast-breaking:hover {
+  background: #B91C1C;
 }
