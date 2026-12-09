@@ -13,7 +13,14 @@ import type { ModuleId } from '../types/modules.ts';
 import type { ConnectionStatus } from '../types/system.ts';
 import { useSystemStatus } from '../hooks/useSystemStatus.ts';
 import { useI18n } from '../i18n/I18nContext.tsx';
+import type { BroadcastAsrLanguage } from '../i18n/types.ts';
+import { toBroadcastLanguage, transcriptLanguageToBroadcastLanguage } from '../i18n/types.ts';
 import { broadcastAudioEngine } from './audioEngine.ts';
+import { apiClient, type TranscriptionSegmentDto } from './api.ts';
+import {
+  alignTranslatedSegments,
+  TranslationAlignmentError,
+} from './transcriptAlignment.ts';
 import {
   DEMO_FEEDS,
   INITIAL_ARCHIVE_CORPUS,
@@ -97,6 +104,16 @@ export interface BroadcastStoreContextType {
   isSpeechSynthEnabled: boolean;
   setIsSpeechSynthEnabled: (enabled: boolean) => void;
   customAudioFileName: string | null;
+  customMediaKind: 'audio' | 'video' | null;
+  mediaError: string | null;
+  mediaTranscriptSegments: DemoSegment[];
+  mediaOriginalLanguage: BroadcastAsrLanguage | null;
+  mediaDetectedLanguage: string | null;
+  isTranscribingMedia: boolean;
+  mediaTranscriptionError: string | null;
+  mediaTranslatedLanguage: BroadcastAsrLanguage | null;
+  isTranslatingMedia: boolean;
+  mediaTranslationError: string | null;
   isMicIngestActive: boolean;
   micTranscriptSegments: DemoSegment[];
   interimSpeechText: string;
@@ -115,6 +132,10 @@ export interface BroadcastStoreContextType {
   setVolumeLevel: (vol: number) => void;
   setPlaybackSpeedLevel: (speed: number) => void;
   ingestCustomAudioFile: (file: File) => Promise<void>;
+  ingestCustomMediaFile: (file: File, videoElement?: HTMLVideoElement | null) => Promise<void>;
+  transcribeUploadedMedia: () => Promise<void>;
+  translateUploadedMediaTranscript: () => Promise<void>;
+  clearMediaTranscript: () => void;
   toggleMicrophoneStream: () => Promise<void>;
   jumpToBroadcastMoment: (presetId: string, timeSeconds: number) => void;
 
@@ -331,8 +352,18 @@ const INITIAL_LIVE_EVENTS: LiveEventItem[] = [
   },
 ];
 
+function formatMediaSegmentTimestamp(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60)
+    .toString()
+    .padStart(2, '0');
+  const secs = (total % 60).toString().padStart(2, '0');
+  return hours > 0 ? `${hours}:${mins}:${secs}` : `${mins}:${secs}`;
+}
+
 export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
-  const { asrLanguage } = useI18n();
+  const { asrLanguage, spokenLanguage, transcriptLanguage, t } = useI18n();
   const { engineState, isChecking, checkConnection } = useSystemStatus();
 
   const [activeModuleId, setActiveModuleId] = useState<ModuleId>('command-center');
@@ -348,6 +379,17 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
   const [volume, setVolume] = useState<number>(0.85);
   const [playbackTime, setPlaybackTime] = useState<number>(0);
   const [customAudioFileName, setCustomAudioFileName] = useState<string | null>(null);
+  const [customMediaKind, setCustomMediaKind] = useState<'audio' | 'video' | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaTranscriptSegments, setMediaTranscriptSegments] = useState<DemoSegment[]>([]);
+  const [mediaOriginalLanguage, setMediaOriginalLanguage] = useState<BroadcastAsrLanguage | null>(null);
+  const [mediaDetectedLanguage, setMediaDetectedLanguage] = useState<string | null>(null);
+  const [isTranscribingMedia, setIsTranscribingMedia] = useState<boolean>(false);
+  const [mediaTranscriptionError, setMediaTranscriptionError] = useState<string | null>(null);
+  const [mediaTranslationsById, setMediaTranslationsById] = useState<Record<string, string>>({});
+  const [mediaTranslatedLanguage, setMediaTranslatedLanguage] = useState<BroadcastAsrLanguage | null>(null);
+  const [isTranslatingMedia, setIsTranslatingMedia] = useState<boolean>(false);
+  const [mediaTranslationError, setMediaTranslationError] = useState<string | null>(null);
   const [customAudioDuration, setCustomAudioDuration] = useState<number | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [isSpeechSynthEnabled, setIsSpeechSynthEnabled] = useState<boolean>(true);
@@ -371,6 +413,12 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
   const lastSpokenSegmentIdRef = useRef<string | null>(null);
   const firedTimedEventIdsRef = useRef<Set<string>>(new Set());
   const speechRecognitionRef = useRef<{ stop: () => void } | null>(null);
+  const micStartInFlightRef = useRef<boolean>(false);
+  const customMediaFileRef = useRef<File | null>(null);
+  const mediaTranscriptionInFlightRef = useRef<boolean>(false);
+  const mediaTranscriptionRequestIdRef = useRef<number>(0);
+  const mediaTranslationInFlightRef = useRef<boolean>(false);
+  const mediaTranslationRequestIdRef = useRef<number>(0);
   const playbackTimeRef = useRef<number>(0);
 
   const currentFeed = useMemo(
@@ -382,13 +430,27 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
 
   const activeTranscriptSegments = useMemo(() => {
     if (isMicIngestActive) return micTranscriptSegments;
-    if (customAudioFileName) return [];
+    if (customAudioFileName) {
+      return mediaTranscriptSegments.map((segment) => ({
+        ...segment,
+        viewerTranslation: mediaTranslationsById[segment.id],
+        viewerTranslationLanguage: mediaTranslatedLanguage ?? undefined,
+      }));
+    }
     return currentFeed.segments;
-  }, [isMicIngestActive, micTranscriptSegments, customAudioFileName, currentFeed.segments]);
+  }, [
+    isMicIngestActive,
+    micTranscriptSegments,
+    customAudioFileName,
+    mediaTranscriptSegments,
+    mediaTranslationsById,
+    mediaTranslatedLanguage,
+    currentFeed.segments,
+  ]);
 
   const currentSegment = useMemo(() => {
     return activeTranscriptSegments.find(
-      (seg) => playbackTime >= seg.startSeconds && playbackTime <= seg.endSeconds
+      (seg) => playbackTime >= seg.startSeconds && playbackTime < seg.endSeconds
     );
   }, [activeTranscriptSegments, playbackTime]);
 
@@ -400,6 +462,18 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
     }, 3400);
+  }, []);
+
+  const clearMediaTranscript = useCallback(() => {
+    setMediaTranscriptSegments([]);
+    setMediaOriginalLanguage(null);
+    setMediaDetectedLanguage(null);
+    setMediaTranslationsById({});
+    setMediaTranslatedLanguage(null);
+    setMediaTranslationError(null);
+    setIsTranslatingMedia(false);
+    mediaTranslationInFlightRef.current = false;
+    mediaTranslationRequestIdRef.current += 1;
   }, []);
 
   // Global Cmd+K / Ctrl+K shortcut
@@ -435,18 +509,20 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
         let nextTime = prev + 1;
 
         if (customAudioFileName) {
-          const realAudioTime = broadcastAudioEngine.getCustomAudioCurrentTime();
-          if (realAudioTime !== null) {
-            nextTime = realAudioTime;
+          const realMediaTime = broadcastAudioEngine.getCustomMediaCurrentTimePrecise();
+          if (realMediaTime !== null) {
+            nextTime = realMediaTime;
           }
         }
 
-        if (nextTime >= feedDuration) {
+        const mediaEnded =
+          Boolean(customAudioFileName) && broadcastAudioEngine.isCustomMediaEnded();
+        if (nextTime >= feedDuration || mediaEnded) {
           setIsPlaying(false);
           broadcastAudioEngine.stopAmbientTone();
           broadcastAudioEngine.stopSpeech();
           if (customAudioFileName) {
-            broadcastAudioEngine.pauseCustomAudio();
+            broadcastAudioEngine.pauseCustomMedia();
           }
           return feedDuration;
         }
@@ -516,7 +592,7 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     setIsPlaying(false);
     broadcastAudioEngine.stopSpeech();
     broadcastAudioEngine.stopAmbientTone();
-    broadcastAudioEngine.pauseCustomAudio();
+    broadcastAudioEngine.pauseCustomMedia();
   }, []);
 
   const loadDemoAudioAndTranscript = useCallback(
@@ -534,7 +610,7 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     (presetKey: string, autoStart = false) => {
       const preset = DEMO_FEEDS[presetKey] || DEMO_FEEDS.transit;
       stopAllAudio();
-      broadcastAudioEngine.stopCustomAudio();
+      broadcastAudioEngine.stopCustomMedia();
       if (isMicIngestActive) {
         broadcastAudioEngine.stopMicrophone();
         speechRecognitionRef.current?.stop();
@@ -542,7 +618,15 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
       }
 
       setCustomAudioFileName(null);
+      setCustomMediaKind(null);
       setCustomAudioDuration(null);
+      setMediaError(null);
+      clearMediaTranscript();
+      setIsTranscribingMedia(false);
+      mediaTranscriptionInFlightRef.current = false;
+      setMediaTranscriptionError(null);
+      customMediaFileRef.current = null;
+      mediaTranscriptionRequestIdRef.current += 1;
       setPlaybackTime(0);
       lastSpokenSegmentIdRef.current = null;
       firedTimedEventIdsRef.current.clear();
@@ -578,19 +662,27 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
 
       showToast(`Loaded demo feed: ${preset.shortName}`);
     },
-    [stopAllAudio, isMicIngestActive, addLiveEvent, isSpeechSynthEnabled, isMuted, showToast]
+    [stopAllAudio, isMicIngestActive, addLiveEvent, isSpeechSynthEnabled, isMuted, showToast, clearMediaTranscript]
   );
 
   const resetSession = useCallback(() => {
     stopAllAudio();
-    broadcastAudioEngine.stopCustomAudio();
+    broadcastAudioEngine.stopCustomMedia();
     if (isMicIngestActive) {
       broadcastAudioEngine.stopMicrophone();
       speechRecognitionRef.current?.stop();
       setIsMicIngestActive(false);
     }
     setCustomAudioFileName(null);
+    setCustomMediaKind(null);
     setCustomAudioDuration(null);
+    setMediaError(null);
+    clearMediaTranscript();
+    setIsTranscribingMedia(false);
+    mediaTranscriptionInFlightRef.current = false;
+    setMediaTranscriptionError(null);
+    customMediaFileRef.current = null;
+    mediaTranscriptionRequestIdRef.current += 1;
     setMicTranscriptSegments([]);
     setInterimSpeechText('');
     setMicStatusError(null);
@@ -598,7 +690,7 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     lastSpokenSegmentIdRef.current = null;
     firedTimedEventIdsRef.current.clear();
     setPlaybackSpeed(1);
-    broadcastAudioEngine.setCustomAudioPlaybackRate(1);
+    broadcastAudioEngine.setCustomMediaPlaybackRate(1);
     // Restore the initial demo session exactly as first launched:
     // transit bulletin loaded (paused), initial stories, events, dispatches and graphics.
     setActivePresetId('transit');
@@ -610,7 +702,7 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     setGraphicAssets(INITIAL_GRAPHIC_ASSETS);
     setSelectedAssetId('asset-2');
     showToast('Session reset — initial demo bulletin and production queue restored.');
-  }, [stopAllAudio, isMicIngestActive, showToast]);
+  }, [stopAllAudio, isMicIngestActive, showToast, clearMediaTranscript]);
 
   const togglePlay = useCallback(() => {
     if (!isDemoAudioLoaded) {
@@ -621,22 +713,25 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     setIsPlaying(nextPlaying);
 
     if (nextPlaying) {
-      broadcastAudioEngine.startAmbientTone();
       if (customAudioFileName) {
-        broadcastAudioEngine.playCustomAudio();
-      } else if (currentSegment && isSpeechSynthEnabled && !isMuted) {
-        lastSpokenSegmentIdRef.current = currentSegment.id;
-        broadcastAudioEngine.speakSegment(
-          currentSegment.text,
-          currentSegment.speakerRole,
-          currentSegment.originalLanguage
-        );
+        // Play the uploaded file's original audio only — no studio carrier tone.
+        broadcastAudioEngine.playCustomMedia();
+      } else {
+        broadcastAudioEngine.startAmbientTone();
+        if (currentSegment && isSpeechSynthEnabled && !isMuted) {
+          lastSpokenSegmentIdRef.current = currentSegment.id;
+          broadcastAudioEngine.speakSegment(
+            currentSegment.text,
+            currentSegment.speakerRole,
+            currentSegment.originalLanguage
+          );
+        }
       }
     } else {
       broadcastAudioEngine.stopAmbientTone();
       broadcastAudioEngine.stopSpeech();
       if (customAudioFileName) {
-        broadcastAudioEngine.pauseCustomAudio();
+        broadcastAudioEngine.pauseCustomMedia();
       }
     }
   }, [
@@ -658,7 +753,7 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
       broadcastAudioEngine.stopSpeech();
 
       if (customAudioFileName) {
-        broadcastAudioEngine.seekCustomAudio(clamped);
+        broadcastAudioEngine.seekCustomMedia(clamped);
       } else if (isPlaying && isSpeechSynthEnabled && !isMuted) {
         const seg = currentFeed.segments.find(
           (s) => clamped >= s.startSeconds && clamped <= s.endSeconds
@@ -677,9 +772,10 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
     seekTo(0);
     setIsDemoAudioLoaded(true);
     setIsPlaying(true);
-    broadcastAudioEngine.startAmbientTone();
     if (customAudioFileName) {
-      broadcastAudioEngine.playCustomAudio();
+      broadcastAudioEngine.playCustomMedia();
+    } else {
+      broadcastAudioEngine.startAmbientTone();
     }
   }, [seekTo, customAudioFileName]);
 
@@ -705,11 +801,11 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
 
   const setPlaybackSpeedLevel = useCallback((speed: number) => {
     setPlaybackSpeed(speed);
-    broadcastAudioEngine.setCustomAudioPlaybackRate(speed);
+    broadcastAudioEngine.setCustomMediaPlaybackRate(speed);
   }, []);
 
-  const ingestCustomAudioFile = useCallback(
-    async (file: File) => {
+  const ingestCustomMediaFile = useCallback(
+    async (file: File, videoElement?: HTMLVideoElement | null) => {
       stopAllAudio();
       if (isMicIngestActive) {
         broadcastAudioEngine.stopMicrophone();
@@ -717,36 +813,307 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
         setIsMicIngestActive(false);
       }
 
+      const lower = file.name.toLowerCase();
+      const isVideo = file.type.startsWith('video/') || lower.endsWith('.mp4') || lower.endsWith('.webm');
+      const isAudio = file.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(lower);
+      if (!isVideo && !isAudio) {
+        const msg = 'Unsupported file type. Please upload an MP4/WebM video or an audio file (MP3/WAV/OGG/M4A).';
+        setMediaError(msg);
+        showToast(msg);
+        return;
+      }
+
+      const kind = isVideo ? 'video' : 'audio';
+      setMediaError(null);
       try {
-        const duration = await broadcastAudioEngine.loadCustomAudioFile(file);
+        const duration = await broadcastAudioEngine.loadCustomMediaFile(file, kind, kind === 'video' ? videoElement : undefined);
+        customMediaFileRef.current = file;
+        mediaTranscriptionRequestIdRef.current += 1;
+        setIsTranscribingMedia(false);
+        mediaTranscriptionInFlightRef.current = false;
+        setMediaTranscriptionError(null);
+        clearMediaTranscript();
         setCustomAudioFileName(file.name);
+        setCustomMediaKind(kind);
         setCustomAudioDuration(Math.max(1, Math.round(duration)));
         setPlaybackTime(0);
         setIsDemoAudioLoaded(true);
         setIsPlaying(true);
-        broadcastAudioEngine.playCustomAudio();
+        broadcastAudioEngine.playCustomMedia();
 
         addLiveEvent({
           timeSeconds: 0,
           type: 'summary',
-          title: `Local Audio Loaded: ${file.name}`,
-          description: `Duration ${Math.round(duration)}s. Audio waveform & seek active (automated file transcription requires FastAPI Whisper backend).`,
+          title: `${kind === 'video' ? 'Local Video' : 'Local Audio'} Loaded: ${file.name}`,
+          description: `Duration ${Math.round(duration)}s. Playback, seek, and waveform/sync active. Use Transcribe Media to run the optional local FastAPI backend; no transcript is fabricated when it is unavailable.`,
           source: 'Local File Ingest',
           sentiment: 'Neutral',
         });
 
-        showToast(`Audio loaded: ${file.name} (${Math.round(duration)}s)`);
+        showToast(`${kind === 'video' ? 'Video' : 'Audio'} loaded: ${file.name} (${Math.round(duration)}s)`);
       } catch {
-        showToast('Unable to decode audio file. Please use MP3, WAV, OGG, or M4A.');
+        const msg = kind === 'video'
+          ? 'Unable to play this video. Please use a supported MP4 (H.264/AAC) or WebM file.'
+          : 'Unable to decode audio file. Please use MP3, WAV, OGG, or M4A.';
+        setMediaError(msg);
+        setCustomAudioFileName(null);
+        setCustomMediaKind(null);
+        setCustomAudioDuration(null);
+        setPlaybackTime(0);
+        clearMediaTranscript();
+        setIsTranscribingMedia(false);
+        mediaTranscriptionInFlightRef.current = false;
+        setMediaTranscriptionError(null);
+        customMediaFileRef.current = null;
+        mediaTranscriptionRequestIdRef.current += 1;
+        showToast(msg);
       }
     },
-    [stopAllAudio, isMicIngestActive, addLiveEvent, showToast]
+    [stopAllAudio, isMicIngestActive, addLiveEvent, showToast, clearMediaTranscript]
   );
+
+  const ingestCustomAudioFile = useCallback(
+    async (file: File) => ingestCustomMediaFile(file, null),
+    [ingestCustomMediaFile]
+  );
+
+  const translateUploadedMediaTranscript = useCallback(
+    async (targetOverride?: typeof transcriptLanguage, sourceSegmentsOverride?: DemoSegment[]) => {
+      if (mediaTranslationInFlightRef.current) return;
+
+      const segments = sourceSegmentsOverride ?? mediaTranscriptSegments;
+      const source = mediaOriginalLanguage;
+      const targetCode = targetOverride ?? transcriptLanguage;
+      const target = transcriptLanguageToBroadcastLanguage(targetCode);
+
+      if (segments.length === 0) {
+        showToast('Transcribe the uploaded media before translating it.');
+        return;
+      }
+      if (!source) {
+        setMediaTranslationError('The original spoken language is unavailable. Transcribe the media again.');
+        return;
+      }
+
+      const requestId = mediaTranslationRequestIdRef.current + 1;
+      mediaTranslationRequestIdRef.current = requestId;
+      mediaTranslationInFlightRef.current = true;
+      setIsTranslatingMedia(true);
+      setMediaTranslationError(null);
+
+      try {
+        if (source === target) {
+          // Identity is not a fabricated translation: the verified original text is reused.
+          setMediaTranslationsById(
+            Object.fromEntries(segments.map((segment) => [segment.id, segment.text]))
+          );
+          setMediaTranslatedLanguage(target);
+          return;
+        }
+
+        const dto: TranscriptionSegmentDto[] = segments.map((segment) => ({
+          id: segment.id,
+          startSeconds: segment.startSeconds,
+          endSeconds: segment.endSeconds,
+          text: segment.text,
+        }));
+        const result = await apiClient.translateTranscript(
+          dto,
+          source.split('-')[0],
+          target.split('-')[0]
+        );
+
+        if (mediaTranslationRequestIdRef.current !== requestId) return;
+
+        if (!result.success) {
+          const rawMessage =
+            typeof result.message === 'string' && result.message.trim()
+              ? result.message
+              : t.live.translationFailed;
+          const message =
+            /failed to fetch|networkerror|network error|load failed|fetch failed/i.test(rawMessage)
+              ? `${t.live.backendUnavailable}: ${apiClient.getBaseUrl()} — ${rawMessage}`
+              : rawMessage;
+          setMediaTranslationsById({});
+          setMediaTranslatedLanguage(null);
+          setMediaTranslationError(message);
+          showToast(`${t.live.translationFailed} — ${message}`);
+          return;
+        }
+
+        const aligned = alignTranslatedSegments(dto, result.segments, target);
+        if (mediaTranslationRequestIdRef.current !== requestId) return;
+        setMediaTranslationsById(aligned.translationsById);
+        setMediaTranslatedLanguage(aligned.language as BroadcastAsrLanguage);
+        setMediaTranslationError(null);
+        showToast(t.live.translationCompleted);
+      } catch (error) {
+        if (mediaTranslationRequestIdRef.current !== requestId) return;
+        setMediaTranslationsById({});
+        setMediaTranslatedLanguage(null);
+        const message =
+          error instanceof TranslationAlignmentError
+            ? t.live.translationAlignmentFailed
+            : error instanceof Error
+              ? error.message
+              : t.live.translationFailed;
+        setMediaTranslationError(message);
+        showToast(`${t.live.translationFailed} — ${message}`);
+      } finally {
+        if (mediaTranslationRequestIdRef.current === requestId) {
+          mediaTranslationInFlightRef.current = false;
+          setIsTranslatingMedia(false);
+        }
+      }
+    },
+    [
+      mediaTranscriptSegments,
+      mediaOriginalLanguage,
+      transcriptLanguage,
+      showToast,
+      t,
+    ]
+  );
+
+  const transcribeUploadedMedia = useCallback(async () => {
+    if (mediaTranscriptionInFlightRef.current || isTranscribingMedia) return;
+
+    const file = customMediaFileRef.current;
+    if (!file) {
+      showToast('Load an audio or video file before transcribing.');
+      return;
+    }
+
+    const requestId = mediaTranscriptionRequestIdRef.current + 1;
+    mediaTranscriptionRequestIdRef.current = requestId;
+    mediaTranscriptionInFlightRef.current = true;
+    setIsTranscribingMedia(true);
+    setMediaTranscriptionError(null);
+    setMediaTranslationsById({});
+    setMediaTranslatedLanguage(null);
+    setMediaTranslationError(null);
+
+    try {
+      const result = await apiClient.transcribeMedia(file, spokenLanguage);
+
+      // A newer upload/reset may have superseded this request while it was in flight.
+      if (mediaTranscriptionRequestIdRef.current !== requestId) return;
+
+      if (!result.success) {
+        const rawMessage =
+          typeof result.message === 'string' && result.message.trim()
+            ? result.message
+            : t.live.transcriptionFailed;
+        const message =
+          /failed to fetch|networkerror|network error|load failed|fetch failed/i.test(rawMessage)
+            ? `${t.live.backendUnavailable}: ${apiClient.getBaseUrl()} — ${rawMessage}`
+            : rawMessage;
+        setMediaTranscriptionError(message);
+        showToast(`${t.live.transcriptionFailed} — ${message}`);
+        return;
+      }
+
+      const resolvedLanguage =
+        toBroadcastLanguage(result.language ?? '') ||
+        (spokenLanguage === 'auto' ? null : spokenLanguage);
+      if (!resolvedLanguage) {
+        const detected = result.detectedLanguage || result.language || 'unknown';
+        setMediaTranscriptionError(
+          `Detected spoken language '${detected}' is not supported. Choose English, Hindi, or Kannada explicitly.`
+        );
+        showToast(`${t.live.transcriptionFailed} — unsupported detected language.`);
+        return;
+      }
+
+      const rawSegments = Array.isArray(result.segments) ? result.segments : [];
+      const converted: DemoSegment[] = rawSegments
+        .filter((segment) => typeof segment.text === 'string' && segment.text.trim().length > 0)
+        .map((segment) => {
+          const rawStart = Number(segment.startSeconds);
+          const rawEndValue = Number(segment.endSeconds);
+          const start = Number.isFinite(rawStart) ? Math.max(0, rawStart) : 0;
+          const rawEnd = Number.isFinite(rawEndValue) ? Math.max(0, rawEndValue) : start;
+          const end = Math.max(rawEnd, start + 0.5);
+          return {
+            id: '',
+            speaker: 'Uploaded Media',
+            speakerRole: 'guest' as const,
+            originalLanguage: resolvedLanguage,
+            startSeconds: start,
+            endSeconds: end,
+            timestamp: formatMediaSegmentTimestamp(start),
+            text: segment.text.trim(),
+            keywords: [],
+            entities: [],
+          };
+        })
+        .sort((a, b) => a.startSeconds - b.startSeconds)
+        .map((segment, index) => ({ ...segment, id: `media-asr-${index + 1}` }));
+
+      if (converted.length === 0) {
+        clearMediaTranscript();
+        setMediaOriginalLanguage(resolvedLanguage);
+        setMediaDetectedLanguage(result.detectedLanguage ?? result.language ?? resolvedLanguage);
+        setMediaTranscriptionError(
+          'The backend returned no speech segments for this file. No transcript was generated.'
+        );
+        showToast(`${t.live.transcriptionFailed} — no speech segments returned.`);
+        return;
+      }
+
+      setMediaOriginalLanguage(resolvedLanguage);
+      setMediaDetectedLanguage(result.detectedLanguage ?? result.language ?? resolvedLanguage);
+      setMediaTranscriptSegments(converted);
+      setMediaTranscriptionError(null);
+      showToast(
+        `${t.live.transcriptionCompleted}: ${converted.length} segment${converted.length === 1 ? '' : 's'} loaded.`
+      );
+
+      // The effect below translates these exact timestamped segments into the
+      // independently selected viewer language. Keeping translation separate
+      // means changing viewer language never re-runs speech recognition.
+    } catch (error) {
+      if (mediaTranscriptionRequestIdRef.current !== requestId) return;
+      const message = error instanceof Error ? error.message : t.live.transcriptionFailed;
+      setMediaTranscriptionError(message);
+      showToast(`${t.live.transcriptionFailed} — ${message}`);
+    } finally {
+      if (mediaTranscriptionRequestIdRef.current === requestId) {
+        mediaTranscriptionInFlightRef.current = false;
+        setIsTranscribingMedia(false);
+      }
+    }
+  }, [
+    isTranscribingMedia,
+    spokenLanguage,
+    clearMediaTranscript,
+    showToast,
+    t,
+  ]);
+
+  useEffect(() => {
+    if (!customAudioFileName || isMicIngestActive) return;
+    if (mediaTranscriptSegments.length === 0 || !mediaOriginalLanguage) return;
+    const target = transcriptLanguageToBroadcastLanguage(transcriptLanguage);
+    if (mediaTranslatedLanguage === target) return;
+    // Defer so language changes do not synchronously trigger cascading renders.
+    queueMicrotask(() => {
+      void translateUploadedMediaTranscript();
+    });
+  }, [
+    customAudioFileName,
+    isMicIngestActive,
+    mediaTranscriptSegments,
+    mediaOriginalLanguage,
+    transcriptLanguage,
+    mediaTranslatedLanguage,
+    translateUploadedMediaTranscript,
+  ]);
 
   const toggleMicrophoneStream = useCallback(async () => {
     if (isMicIngestActive) {
       broadcastAudioEngine.stopMicrophone();
-      speechRecognitionRef.current?.stop();
+      try { speechRecognitionRef.current?.stop(); } catch { /* ignore */ }
       speechRecognitionRef.current = null;
       setIsMicIngestActive(false);
       setInterimSpeechText('');
@@ -754,12 +1121,29 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (micStartInFlightRef.current) return;
+
     stopAllAudio();
-    broadcastAudioEngine.stopCustomAudio();
+    broadcastAudioEngine.stopCustomMedia();
     setCustomAudioFileName(null);
+    setCustomMediaKind(null);
     setCustomAudioDuration(null);
+    setMediaError(null);
+    clearMediaTranscript();
+    setIsTranscribingMedia(false);
+    mediaTranscriptionInFlightRef.current = false;
+    setMediaTranscriptionError(null);
+    customMediaFileRef.current = null;
+    mediaTranscriptionRequestIdRef.current += 1;
     setMicStatusError(null);
 
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setMicStatusError('Microphone speech recognition requires a secure context (HTTPS or localhost).');
+      showToast('Mic unavailable: secure context (HTTPS/localhost) required.');
+      return;
+    }
+
+    micStartInFlightRef.current = true;
     try {
       await broadcastAudioEngine.startMicrophone();
       setIsMicIngestActive(true);
@@ -773,11 +1157,16 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
 
       if (!SpeechRecClass) {
         setMicStatusError(
-          'Browser Web Speech API is not supported here. Audio waveform is live, but automatic speech-to-text requires Chrome/Edge or the FastAPI backend.'
+          'Browser Web Speech API is not supported here. Audio waveform is live, but automatic speech-to-text requires Chrome/Edge (or the optional local backend).'
         );
         showToast('Microphone active (waveform only — Web Speech API unavailable in this browser).');
+        micStartInFlightRef.current = false;
         return;
       }
+
+      // Defensive: stop any previous recognition instance before creating a new one.
+      try { speechRecognitionRef.current?.stop(); } catch { /* ignore */ }
+      speechRecognitionRef.current = null;
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const recognition = new (SpeechRecClass as any)();
@@ -829,25 +1218,55 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
       recognition.onerror = (err: any) => {
         const errorCode = err?.error || 'unknown';
         if (errorCode === 'language-not-supported') {
-          setMicStatusError(
-            `Speech recognition for "${asrLanguage}" is not supported by this browser/OS speech service.`
-          );
-        } else if (errorCode === 'not-allowed') {
-          setMicStatusError('Microphone permission denied by browser settings.');
-        } else if (errorCode !== 'no-speech' && errorCode !== 'aborted') {
+          setMicStatusError(`Speech recognition for "${asrLanguage}" is not supported by this browser/OS speech service. Try English (en-IN) or use Chrome/Edge with the language pack installed.`);
+        } else if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') {
+          setMicStatusError('Microphone/speech permission was denied. Allow microphone access in browser site settings and retry.');
+          setIsMicIngestActive(false);
+          broadcastAudioEngine.stopMicrophone();
+        } else if (errorCode === 'audio-capture') {
+          setMicStatusError('No microphone was captured. Check that a microphone is connected and not in use by another app.');
+          setIsMicIngestActive(false);
+          broadcastAudioEngine.stopMicrophone();
+        } else if (errorCode === 'network') {
+          setMicStatusError('Speech recognition network error. Browser Web Speech API may require internet access.');
+        } else if (errorCode === 'no-speech') {
+          // Non-fatal: no transcript emitted.
+        } else if (errorCode === 'aborted') {
+          // Ignore aborts triggered by our own stop() calls.
+        } else {
           setMicStatusError(`Browser Speech Recognition error: ${errorCode}`);
+        }
+      };
+
+      recognition.onend = () => {
+        // Browser may end recognition automatically; sync UI so it doesn't appear live when stopped.
+        if (speechRecognitionRef.current === recognition) {
+          speechRecognitionRef.current = null;
+          setIsMicIngestActive(false);
+          setInterimSpeechText('');
+          broadcastAudioEngine.stopMicrophone();
         }
       };
 
       recognition.start();
       speechRecognitionRef.current = recognition;
-      showToast(`Live Mic ASR started (${asrLanguage})`);
-    } catch {
-      setMicStatusError('Microphone permission is required for live audio capture.');
+      micStartInFlightRef.current = false;
+      showToast(`Live mic capture started (${asrLanguage}). Speech-to-text depends on browser support.`);
+    } catch (err) {
+      micStartInFlightRef.current = false;
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        setMicStatusError('Microphone permission denied. Allow mic access in browser settings and retry.');
+      } else if (name === 'NotFoundError') {
+        setMicStatusError('No microphone device was found.');
+      } else {
+        setMicStatusError('Microphone could not be started. Check permissions and device availability.');
+      }
       setIsMicIngestActive(false);
+      broadcastAudioEngine.stopMicrophone();
       showToast('Could not access microphone.');
     }
-  }, [isMicIngestActive, stopAllAudio, asrLanguage, addLiveEvent, showToast]);
+  }, [isMicIngestActive, stopAllAudio, asrLanguage, addLiveEvent, showToast, clearMediaTranscript]);
 
   const jumpToBroadcastMoment = useCallback(
     (presetId: string, timeSeconds: number) => {
@@ -1134,6 +1553,16 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
         isSpeechSynthEnabled,
         setIsSpeechSynthEnabled,
         customAudioFileName,
+        customMediaKind,
+        mediaError,
+        mediaTranscriptSegments,
+        mediaOriginalLanguage,
+        mediaDetectedLanguage,
+        isTranscribingMedia,
+        mediaTranscriptionError,
+        mediaTranslatedLanguage,
+        isTranslatingMedia,
+        mediaTranslationError,
         isMicIngestActive,
         micTranscriptSegments,
         interimSpeechText,
@@ -1150,6 +1579,10 @@ export function BroadcastStoreProvider({ children }: { children: ReactNode }) {
         setVolumeLevel,
         setPlaybackSpeedLevel,
         ingestCustomAudioFile,
+        ingestCustomMediaFile,
+        transcribeUploadedMedia,
+        translateUploadedMediaTranscript,
+        clearMediaTranscript,
         toggleMicrophoneStream,
         jumpToBroadcastMoment,
         liveEvents,

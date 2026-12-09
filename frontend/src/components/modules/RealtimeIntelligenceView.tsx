@@ -4,7 +4,13 @@ import { useBroadcastStore } from '../../services/broadcastStore.tsx';
 import { broadcastAudioEngine } from '../../services/audioEngine.ts';
 import { DEMO_FEEDS, type DemoSegment } from '../../data/demoFeeds.ts';
 import { useI18n } from '../../i18n/I18nContext.tsx';
-import { BROADCAST_ASR_LANGUAGES, type BroadcastAsrLanguage } from '../../i18n/types.ts';
+import {
+  BROADCAST_ASR_LANGUAGES,
+  SPOKEN_LANGUAGE_OPTIONS,
+  TRANSCRIPT_LANGUAGE_OPTIONS,
+  type SpokenLanguageSetting,
+  type TranscriptLanguage,
+} from '../../i18n/types.ts';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
@@ -55,6 +61,17 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
     isSpeechSynthEnabled,
     setIsSpeechSynthEnabled,
     customAudioFileName,
+    customMediaKind,
+    mediaError,
+    mediaTranscriptSegments,
+    mediaOriginalLanguage,
+    mediaDetectedLanguage,
+    isTranscribingMedia,
+    mediaTranscriptionError,
+    mediaTranslatedLanguage,
+    isTranslatingMedia,
+    mediaTranslationError,
+    translateUploadedMediaTranscript,
     isMicIngestActive,
     interimSpeechText,
     micStatusError,
@@ -68,14 +85,23 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
     toggleMute,
     setVolumeLevel,
     setPlaybackSpeedLevel,
-    ingestCustomAudioFile,
+    ingestCustomMediaFile,
+    transcribeUploadedMedia,
     toggleMicrophoneStream,
     sendDispatchToDisplayStudio,
     openStoryContextForPreset,
     showToast,
   } = useBroadcastStore();
 
-  const { t, asrLanguage, setAsrLanguage, isSpeechRecognitionSupported } = useI18n();
+  const {
+    t,
+    asrLanguage,
+    spokenLanguage,
+    setSpokenLanguage,
+    transcriptLanguage,
+    setTranscriptLanguage,
+    isSpeechRecognitionSupported,
+  } = useI18n();
 
   const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
   const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
@@ -90,6 +116,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
 
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const dispatchSeqRef = useRef<number>(500);
 
   // Waveform Canvas Visualizer
@@ -209,10 +236,19 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesText = seg.text.toLowerCase().includes(q);
-        const matchesTrans = seg.englishTranslation?.toLowerCase().includes(q) ?? false;
+        const matchesTrans = seg.viewerTranslation?.toLowerCase().includes(q) ?? false;
+        const matchesDemoTrans = seg.englishTranslation?.toLowerCase().includes(q) ?? false;
         const matchesSpeaker = seg.speaker.toLowerCase().includes(q);
         const matchesKeyword = seg.keywords.some((k) => k.toLowerCase().includes(q));
-        if (!matchesText && !matchesTrans && !matchesSpeaker && !matchesKeyword) return false;
+        if (
+          !matchesText &&
+          !matchesTrans &&
+          !matchesDemoTrans &&
+          !matchesSpeaker &&
+          !matchesKeyword
+        ) {
+          return false;
+        }
       }
       return true;
     });
@@ -237,17 +273,20 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
   }, [liveEvents, activeFilter]);
 
   const handleSendToGraphic = (seg: DemoSegment) => {
+    // Uploaded files are transcribed verbatim; do not attach demo story context
+    // that the media pipeline has not actually derived.
+    const isUploadedMedia = Boolean(customAudioFileName) && !isMicIngestActive;
     sendDispatchToDisplayStudio(
       {
         id: `disp-${seg.id}-${dispatchSeqRef.current++}`,
-        reporterId: 'rep-live',
+        reporterId: isUploadedMedia ? 'media-upload' : 'rep-live',
         reporterName: seg.speaker,
-        location: currentFeed.channel.split(':')[0],
+        location: isUploadedMedia ? 'Local media upload' : currentFeed.channel.split(':')[0],
         timestamp: seg.timestamp,
-        storyId: currentFeed.storyId,
-        storyTag: currentFeed.shortName,
+        storyId: isUploadedMedia ? undefined : currentFeed.storyId,
+        storyTag: isUploadedMedia ? 'Uploaded Media' : currentFeed.shortName,
         summary: seg.text.slice(0, 65),
-        textUpdate: seg.englishTranslation || seg.text,
+        textUpdate: seg.viewerTranslation || seg.englishTranslation || seg.text,
         status: 'active',
         isSimulated: true,
       },
@@ -277,6 +316,9 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
 
   const selectedAsrMeta =
     BROADCAST_ASR_LANGUAGES.find((l) => l.code === asrLanguage) || BROADCAST_ASR_LANGUAGES[0];
+  const selectedViewerLanguage =
+    TRANSCRIPT_LANGUAGE_OPTIONS.find((l) => l.code === transcriptLanguage) ||
+    TRANSCRIPT_LANGUAGE_OPTIONS[0];
 
   return (
     <div className="space-y-4 max-w-[1560px] mx-auto relative">
@@ -386,23 +428,44 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
             ))}
           </select>
 
-          {/* Broadcast Speech / ASR Language Selector */}
+          {/* Source spoken language is independent of viewer transcript language. */}
           <div
             className="flex items-center gap-1.5 bg-[#0B111C] border border-[#222E42] rounded-lg px-2.5 py-1 text-xs"
-            title={selectedAsrMeta.note}
+            title={t.live.spokenLanguage}
           >
             <span className="text-[10px] font-mono text-[#64748B] uppercase">
-              {t.live.asrLangTitle}:
+              {t.live.spokenLanguage}:
             </span>
             <select
-              aria-label={t.live.asrLangTitle}
-              value={asrLanguage}
-              onChange={(e) => setAsrLanguage(e.target.value as BroadcastAsrLanguage)}
+              aria-label={t.live.spokenLanguage}
+              value={spokenLanguage}
+              onChange={(e) => setSpokenLanguage(e.target.value as SpokenLanguageSetting)}
               className="bg-transparent text-xs text-[#14B8A6] font-semibold outline-none cursor-pointer"
             >
-              {BROADCAST_ASR_LANGUAGES.map((l) => (
+              {SPOKEN_LANGUAGE_OPTIONS.map((l) => (
                 <option key={l.code} value={l.code} className="bg-[#101724] text-[#F8FAFC]">
-                  {l.nativeLabel} — {l.code}
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 bg-[#0B111C] border border-[#22D3EE]/30 rounded-lg px-2.5 py-1 text-xs"
+            title={t.live.viewerTranscriptLanguage}
+          >
+            <span className="text-[10px] font-mono text-[#64748B] uppercase">
+              {t.live.viewerTranscriptLanguage}:
+            </span>
+            <select
+              aria-label={t.live.viewerTranscriptLanguage}
+              value={transcriptLanguage}
+              onChange={(e) => setTranscriptLanguage(e.target.value as TranscriptLanguage)}
+              className="bg-transparent text-xs text-[#22D3EE] font-semibold outline-none cursor-pointer"
+            >
+              {TRANSCRIPT_LANGUAGE_OPTIONS.map((l) => (
+                <option key={l.code} value={l.code} className="bg-[#101724] text-[#F8FAFC]">
+                  {l.label} — {l.bcp47}
                 </option>
               ))}
             </select>
@@ -416,7 +479,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
           ) : customAudioFileName ? (
             <Badge variant="cyan" size="sm">
               <StatusDot status="cyan" size="sm" pulse={isPlaying} />
-              AUDIO FILE
+              {customMediaKind === 'video' ? 'VIDEO FILE' : 'AUDIO FILE'}
             </Badge>
           ) : isDemoAudioLoaded ? (
             <Badge variant="saffron" size="sm">
@@ -455,15 +518,67 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
             <span>{t.live.uploadAudio}</span>
             <input
               type="file"
-              accept="audio/*"
+              accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void ingestCustomAudioFile(file);
+                if (file) void ingestCustomMediaFile(file, null);
                 e.target.value = '';
               }}
               className="hidden"
             />
           </label>
+
+          <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#161F30] text-[#F8FAFC] border border-[#222E42] hover:bg-[#1E2A40] transition-colors font-medium">
+            <UploadIcon size={13} className="text-[#22D3EE]" />
+            <span>{t.live.uploadVideo}</span>
+            <input
+              type="file"
+              accept="video/mp4,video/webm,.mp4,.webm"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void ingestCustomMediaFile(file, videoRef.current);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+          </label>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void transcribeUploadedMedia()}
+            disabled={!customAudioFileName || isMicIngestActive || isTranscribingMedia}
+            icon={
+              isTranscribingMedia ? (
+                <RefreshCwIcon size={13} className="animate-spin" />
+              ) : (
+                <SparklesIcon size={13} />
+              )
+            }
+          >
+            {isTranscribingMedia ? t.live.transcribingMedia : t.live.transcribeMedia}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void translateUploadedMediaTranscript()}
+            disabled={
+              !customAudioFileName ||
+              isMicIngestActive ||
+              mediaTranscriptSegments.length === 0 ||
+              isTranslatingMedia
+            }
+            icon={
+              isTranslatingMedia ? (
+                <RefreshCwIcon size={13} className="animate-spin" />
+              ) : (
+                <LayersIcon size={13} />
+              )
+            }
+          >
+            {isTranslatingMedia ? t.live.translating : t.live.translateToViewer}
+          </Button>
 
           <Button
             variant="ghost"
@@ -535,10 +650,21 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                   </div>
                 </div>
 
-                {/* Waveform Stage */}
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-2">
+                {/* Monitor / Video / Waveform Stage */}
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-2 gap-2 min-h-0">
+                  <div className={`w-full max-w-2xl flex-1 min-h-0 items-center justify-center ${customMediaKind === 'video' ? 'flex' : 'hidden'}`}>
+                    <video
+                      ref={videoRef}
+                      className="w-full max-h-[260px] rounded-lg border border-[#222E42] bg-black object-contain"
+                      playsInline
+                      preload="metadata"
+                      controls={false}
+                      onClick={togglePlay}
+                    />
+                  </div>
+
                   {isDemoAudioLoaded ? (
-                    <div className="space-y-2.5 w-full max-w-md flex flex-col items-center">
+                    <div className="space-y-2 w-full max-w-md flex flex-col items-center">
                       <canvas
                         ref={waveformCanvasRef}
                         width={340}
@@ -565,6 +691,9 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                           </span>
                         )}
                       </div>
+                      {customMediaKind === 'video' && (
+                        <p className="text-[11px] text-[#94A3B8]">Video playback is synced to the timeline. Use controls below to play/pause/seek/adjust volume.</p>
+                      )}
                     </div>
                   ) : (
                     <div className="text-center space-y-2.5">
@@ -710,9 +839,78 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                   {micStatusError}
                 </div>
               )}
+              {mediaError && (
+                <div className="px-3 py-2 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]">
+                  {mediaError}
+                </div>
+              )}
+              {isTranscribingMedia && (
+                <div className="px-3 py-2 rounded-lg bg-[#14B8A6]/10 border border-[#14B8A6]/30 text-xs text-[#2DD4BF] flex items-center gap-2">
+                  <RefreshCwIcon size={13} className="animate-spin shrink-0" />
+                  <span>{t.live.transcribingMediaNotice}</span>
+                </div>
+              )}
+              {!isTranscribingMedia &&
+                !mediaTranscriptionError &&
+                customAudioFileName &&
+                mediaTranscriptSegments.length > 0 && (
+                  <div className="px-3 py-2 rounded-lg bg-[#14B8A6]/10 border border-[#14B8A6]/30 text-xs text-[#2DD4BF]">
+                    {t.live.transcriptionCompleted} · {mediaTranscriptSegments.length}
+                  </div>
+                )}
+              {mediaOriginalLanguage && (
+                <div className="px-3 py-2 rounded-lg bg-[#101724] border border-[#222E42] text-xs text-[#CBD5E1]">
+                  <span className="font-mono text-[10px] text-[#94A3B8] uppercase mr-2">
+                    {t.live.detectedLanguage}:
+                  </span>
+                  <span className="text-[#14B8A6] font-semibold">
+                    {mediaDetectedLanguage || mediaOriginalLanguage}
+                  </span>
+                  {' → '}
+                  <span className="text-[#F8FAFC]">{mediaOriginalLanguage}</span>
+                </div>
+              )}
+              {isTranslatingMedia && (
+                <div className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#22D3EE] flex items-center gap-2">
+                  <RefreshCwIcon size={13} className="animate-spin shrink-0" />
+                  <span>{t.live.translationNotice}</span>
+                </div>
+              )}
+              {!isTranslatingMedia &&
+                !mediaTranslationError &&
+                mediaTranslatedLanguage &&
+                customAudioFileName && (
+                  <div className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#22D3EE]">
+                    {t.live.translationCompleted} · {selectedViewerLanguage.label} ·{' '}
+                    {mediaTranslatedLanguage === mediaOriginalLanguage
+                      ? t.live.sameLanguageNotice
+                      : t.live.viewerTranscriptLanguage}
+                  </div>
+                )}
+              {!isTranslatingMedia &&
+                !mediaTranslationError &&
+                !mediaTranslatedLanguage &&
+                mediaTranscriptSegments.length > 0 &&
+                customAudioFileName && (
+                  <div className="px-3 py-2 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/40 text-xs text-[#FBBF24]">
+                    {t.live.translationUnavailable}
+                  </div>
+                )}
+              {mediaTranslationError && (
+                <div className="px-3 py-2 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]">
+                  <span className="font-semibold">{t.live.translationFailed}: </span>
+                  <span>{mediaTranslationError}</span>
+                </div>
+              )}
+              {mediaTranscriptionError && (
+                <div className="px-3 py-2 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]">
+                  <span className="font-semibold">{t.live.transcriptionFailed}: </span>
+                  <span>{mediaTranscriptionError}</span>
+                </div>
+              )}
               {customAudioFileName && (
                 <div className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#CBD5E1]">
-                  {t.live.customAudioNotice}
+                  {customMediaKind === 'video' ? t.live.customVideoNotice : t.live.customAudioNotice}
                 </div>
               )}
             </div>
@@ -725,7 +923,7 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
               isMicIngestActive
                 ? `MIC-01 Live Stream (${asrLanguage})`
                 : customAudioFileName
-                  ? 'Local Audio Mode'
+                  ? customMediaKind === 'video' ? 'Local Video Mode' : 'Local Audio Mode'
                   : currentFeed.shortName
             }
             actions={
@@ -842,7 +1040,21 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                   filteredTranscriptSegments.length > 0 ? (
                     filteredTranscriptSegments.map((seg) => {
                       const isCurrent =
-                        playbackTime >= seg.startSeconds && playbackTime <= seg.endSeconds;
+                        playbackTime >= seg.startSeconds && playbackTime < seg.endSeconds;
+                      const verifiedViewerTranslation = seg.viewerTranslation;
+                      // Demo reference text is scripted data and is only shown for demo feeds,
+                      // never for uploaded media.
+                      const demoReferenceTranslation = customAudioFileName
+                        ? undefined
+                        : seg.englishTranslation;
+                      const displayedTranslation =
+                        verifiedViewerTranslation ?? demoReferenceTranslation;
+                      const translationBadge = verifiedViewerTranslation
+                        ? t.live.viewerTranslationBadge
+                        : t.live.asrTranslationBadge;
+                      const translationLangCode = verifiedViewerTranslation
+                        ? seg.viewerTranslationLanguage?.split('-')[0].toUpperCase() || '—'
+                        : 'EN';
 
                       return (
                         <div
@@ -909,16 +1121,29 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                             </div>
                           </div>
 
-                          <p className="text-[#F8FAFC] leading-relaxed text-sm">
-                            {highlightSearch(seg.text, searchQuery)}
-                          </p>
+                          <div className="pt-1 text-[#F8FAFC] leading-relaxed text-sm">
+                            <span className="font-mono text-[10px] text-[#94A3B8] font-semibold mr-2">
+                              [{t.live.asrOriginalBadge}]
+                            </span>
+                            <span>{highlightSearch(seg.text, searchQuery)}</span>
+                          </div>
 
-                          {showTranslations && seg.englishTranslation && (
-                            <div className="mt-2 px-2.5 py-1.5 rounded bg-[#101724] border-l-2 border-[#14B8A6] text-xs text-[#94A3B8]">
-                              <span className="font-mono text-[10px] text-[#14B8A6] font-semibold mr-2">
-                                [{t.live.asrTranslationBadge}]
+                          {showTranslations && displayedTranslation && (
+                            <div
+                              className={`mt-2 px-2.5 py-1.5 rounded text-xs border-l-2 ${
+                                verifiedViewerTranslation
+                                  ? 'bg-[#22D3EE]/10 border-[#22D3EE] text-[#CBD5E1]'
+                                  : 'bg-[#101724] border-[#14B8A6] text-[#94A3B8]'
+                              }`}
+                            >
+                              <span
+                                className={`font-mono text-[10px] font-semibold mr-2 ${
+                                  verifiedViewerTranslation ? 'text-[#22D3EE]' : 'text-[#14B8A6]'
+                                }`}
+                              >
+                                [{translationBadge} · {translationLangCode}]
                               </span>
-                              <span>{highlightSearch(seg.englishTranslation, searchQuery)}</span>
+                              <span>{highlightSearch(displayedTranslation, searchQuery)}</span>
                             </div>
                           )}
 
@@ -942,7 +1167,11 @@ export const RealtimeIntelligenceView: React.FC<ModuleViewProps> = ({
                   ) : (
                     <div className="h-full flex flex-col items-center justify-center text-center p-8 text-xs text-[#94A3B8] space-y-2">
                       <SearchIcon size={20} className="text-[#64748B]" />
-                      <p>{customAudioFileName ? t.live.customAudioNotice : t.live.noMatchingSegments}</p>
+                      <p>
+                        {customAudioFileName && mediaTranscriptSegments.length === 0
+                          ? t.live.mediaTranscriptEmpty
+                          : t.live.noMatchingSegments}
+                      </p>
                     </div>
                   )
                 ) : (

@@ -2,7 +2,12 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useLiveClock } from '../../hooks/useLiveClock.ts';
 import { useBroadcastStore } from '../../services/broadcastStore.tsx';
 import { useI18n } from '../../i18n/I18nContext.tsx';
-import { UI_LANGUAGE_REGISTRY, type UiLanguage } from '../../i18n/types.ts';
+import {
+  SPOKEN_LANGUAGE_OPTIONS,
+  TRANSCRIPT_LANGUAGE_OPTIONS,
+  UI_LANGUAGE_REGISTRY,
+  type UiLanguage,
+} from '../../i18n/types.ts';
 import { StatusDot } from '../common/StatusDot.tsx';
 import {
   ClockIcon,
@@ -33,7 +38,15 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { istTime, utcTime, istDate } = useLiveClock();
   const { setIsCommandBarOpen, isDemoAudioLoaded, isPlaying } = useBroadcastStore();
-  const { uiLanguage, setUiLanguage, t } = useI18n();
+  const {
+    uiLanguage,
+    setUiLanguage,
+    spokenLanguage,
+    setSpokenLanguage,
+    transcriptLanguage,
+    setTranscriptLanguage,
+    t,
+  } = useI18n();
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
 
@@ -187,6 +200,46 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                 );
               })}
+
+              <div className="px-2 py-1 mt-1 text-[10px] font-mono uppercase tracking-wider text-[#64748B] border-b border-t border-[#222E42]">
+                {t.live.spokenLanguage}
+              </div>
+              {SPOKEN_LANGUAGE_OPTIONS.map((lang) => (
+                <button
+                  key={lang.code}
+                  onClick={() => {
+                    setSpokenLanguage(lang.code);
+                    setLangMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                    spokenLanguage === lang.code
+                      ? 'bg-[#14B8A6]/20 text-[#2DD4BF] border border-[#14B8A6]/40 font-semibold'
+                      : 'text-[#E2E8F0] hover:bg-[#161F30] border border-transparent'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+
+              <div className="px-2 py-1 mt-1 text-[10px] font-mono uppercase tracking-wider text-[#64748B] border-b border-t border-[#222E42]">
+                {t.live.viewerTranscriptLanguage}
+              </div>
+              {TRANSCRIPT_LANGUAGE_OPTIONS.map((lang) => (
+                <button
+                  key={lang.code}
+                  onClick={() => {
+                    setTranscriptLanguage(lang.code);
+                    setLangMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                    transcriptLanguage === lang.code
+                      ? 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40 font-semibold'
+                      : 'text-[#E2E8F0] hover:bg-[#161F30] border border-transparent'
+                  }`}
+                >
+                  {lang.label} — {lang.bcp47}
+                </button>
+              ))}
             </div>
           )}
         </div>

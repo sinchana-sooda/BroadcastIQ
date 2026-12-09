@@ -1,7 +1,7 @@
 /**
- * BroadcastIQ - Audio Ingestion & Playback Engine
+ * BroadcastIQ - Media Ingestion & Playback Engine
  * Handles Web Audio API visualization, language-aware Speech Synthesis playback,
- * custom audio file playback/time sync, and echo-free microphone capture.
+ * custom audio/video file playback + time sync, and echo-free microphone capture.
  */
 
 import type { BroadcastAsrLanguage } from '../i18n/types.ts';
@@ -15,22 +15,30 @@ export interface SpeechRecognitionErrorEvent extends Event {
   error: string;
 }
 
+export type MediaKind = 'audio' | 'video';
+
 export class BroadcastAudioEngine {
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private micAnalyser: AnalyserNode | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
-  private audioElement: HTMLAudioElement | null = null;
+  private mediaElement: HTMLMediaElement | null = null;
   private audioObjectUrl: string | null = null;
   private audioSourceNode: MediaElementAudioSourceNode | null = null;
+  // A MediaElementAudioSourceNode may only be created once per media element.
+  // Keep nodes for reused <video> elements so reloads can reconnect instead of
+  // attempting createMediaElementSource() a second time (which throws).
+  private mediaSourceNodes = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private oscillatorNode: OscillatorNode | null = null;
   private gainNode: GainNode | null = null;
+  private ownsMediaElement = false;
 
   public isMuted = false;
   public volume = 0.8;
   public speechSynthEnabled = true;
   private playbackRate = 1;
+  public loadedMediaKind: MediaKind | null = null;
 
   private getAudioContext(): AudioContext {
     if (!this.audioCtx) {
@@ -45,7 +53,9 @@ export class BroadcastAudioEngine {
       this.analyser.smoothingTimeConstant = 0.8;
 
       this.gainNode = this.audioCtx.createGain();
-      this.gainNode.gain.value = this.isMuted ? 0 : this.volume * 0.15;
+      // Full-range gain for uploaded media. The ambient oscillator has its own
+      // low pre-gain (0.015), so it stays subtle without attenuating real audio.
+      this.gainNode.gain.value = this.isMuted ? 0 : this.volume;
       this.analyser.connect(this.gainNode);
       this.gainNode.connect(this.audioCtx.destination);
 
@@ -172,75 +182,178 @@ export class BroadcastAudioEngine {
   }
 
   /**
-   * Custom Audio File Playback
+   * Custom Media File Playback (audio or video). For video, pass the <video> element
+   * so the same element drives both playback and the visible preview.
    */
-  public loadCustomAudioFile(file: File): Promise<number> {
+  public loadCustomMediaFile(
+    file: File,
+    kind: MediaKind,
+    providedElement?: HTMLVideoElement | HTMLAudioElement | null
+  ): Promise<number> {
     return new Promise((resolve, reject) => {
-      this.stopCustomAudio();
+      this.stopCustomMedia();
 
       const url = URL.createObjectURL(file);
       this.audioObjectUrl = url;
-      const audio = new Audio(url);
-      audio.crossOrigin = 'anonymous';
-      audio.playbackRate = this.playbackRate;
-      this.audioElement = audio;
 
-      audio.onloadedmetadata = () => {
-        try {
-          const ctx = this.getAudioContext();
-          this.audioSourceNode = ctx.createMediaElementSource(audio);
-          if (this.analyser) {
-            this.audioSourceNode.connect(this.analyser);
-          }
-          resolve(Number.isFinite(audio.duration) ? audio.duration : 120);
-        } catch {
-          resolve(Number.isFinite(audio.duration) ? audio.duration : 120);
-        }
-      };
+      const media =
+        providedElement ||
+        (kind === 'video' ? document.createElement('video') : new Audio());
+      this.ownsMediaElement = !providedElement;
 
-      audio.onerror = (err) => {
+      media.src = url;
+      media.preload = 'metadata';
+      media.crossOrigin = 'anonymous';
+      media.playbackRate = this.playbackRate;
+      media.volume = this.isMuted ? 0 : this.volume;
+      // Keep video audio routed through our analyser/gain when possible.
+      if (media instanceof HTMLVideoElement) {
+        media.muted = false;
+        media.playsInline = true;
+      }
+
+      this.mediaElement = media;
+      this.loadedMediaKind = kind;
+
+      const cleanupOnError = (err: unknown) => {
+        this.stopCustomMedia();
         reject(err);
       };
+
+      media.onloadedmetadata = () => {
+        try {
+          const ctx = this.getAudioContext();
+          // createMediaElementSource can only be called once per element.
+          // Reuse the node for a given element and reconnect it after stop().
+          let source = this.mediaSourceNodes.get(media);
+          if (!source) {
+            try {
+              source = ctx.createMediaElementSource(media);
+              this.mediaSourceNodes.set(media, source);
+            } catch {
+              // Source creation failed; playback can still use the element directly.
+            }
+          }
+          if (source && this.analyser) {
+            try { source.connect(this.analyser); } catch { /* duplicate connection */ }
+            this.audioSourceNode = source;
+          }
+        } catch {
+          // Playback still works even if analyser routing fails.
+        }
+        this.syncMediaElementVolume();
+        resolve(Number.isFinite(media.duration) ? media.duration : 120);
+      };
+
+      media.onerror = () => {
+        cleanupOnError(new Error('Unsupported or unreadable media file.'));
+      };
+
+      // Trigger load for provided elements.
+      try {
+        media.load();
+      } catch {
+        // Some browsers load automatically when src is set.
+      }
     });
   }
 
-  public playCustomAudio(): void {
-    if (this.audioElement) {
+  /** Backward-compatible alias used by existing audio flow. */
+  public loadCustomAudioFile(file: File): Promise<number> {
+    return this.loadCustomMediaFile(file, 'audio');
+  }
+
+  public attachMediaElement(element: HTMLVideoElement | null): void {
+    if (this.mediaElement instanceof HTMLVideoElement && this.mediaElement !== element) {
+      // no-op: element is managed by loadCustomMediaFile
+    }
+    if (!element && this.loadedMediaKind === 'video') {
+      // keep engine state; view owns element lifecycle
+    }
+  }
+
+  public playCustomMedia(): void {
+    if (this.mediaElement) {
       this.getAudioContext();
-      this.audioElement.volume = this.isMuted ? 0 : this.volume;
-      void this.audioElement.play().catch(() => {});
+      this.syncMediaElementVolume();
+      if (this.mediaElement.ended) {
+        this.mediaElement.currentTime = 0;
+      }
+      void this.mediaElement.play().catch(() => {});
     }
   }
 
-  public pauseCustomAudio(): void {
-    if (this.audioElement) {
-      this.audioElement.pause();
+  public pauseCustomMedia(): void {
+    if (this.mediaElement) {
+      this.mediaElement.pause();
     }
   }
 
-  public seekCustomAudio(seconds: number): void {
-    if (this.audioElement) {
-      this.audioElement.currentTime = Math.max(0, seconds);
+  public seekCustomMedia(seconds: number): void {
+    if (this.mediaElement) {
+      this.mediaElement.currentTime = Math.max(0, seconds);
     }
   }
 
-  public setCustomAudioPlaybackRate(rate: number): void {
+  public setCustomMediaPlaybackRate(rate: number): void {
     this.playbackRate = rate;
-    if (this.audioElement) {
-      this.audioElement.playbackRate = rate;
+    if (this.mediaElement) {
+      this.mediaElement.playbackRate = rate;
     }
   }
 
-  public getCustomAudioCurrentTime(): number | null {
-    if (!this.audioElement) return null;
-    return Math.floor(this.audioElement.currentTime);
+  public getCustomMediaCurrentTime(): number | null {
+    const current = this.getCustomMediaCurrentTimePrecise();
+    return current === null ? null : Math.floor(current);
   }
 
-  public stopCustomAudio(): void {
-    if (this.audioElement) {
-      this.audioElement.pause();
-      this.audioElement.src = '';
-      this.audioElement = null;
+  /** Fractional playback position for frame-accurate transcript highlighting. */
+  public getCustomMediaCurrentTimePrecise(): number | null {
+    if (!this.mediaElement) return null;
+    const current = this.mediaElement.currentTime;
+    return Number.isFinite(current) ? current : null;
+  }
+
+  public isCustomMediaEnded(): boolean {
+    return this.mediaElement?.ended ?? false;
+  }
+
+  /**
+   * When audio is routed through the Web Audio graph, the gain node owns the
+   * output level. Otherwise the element owns it. Avoid applying volume twice.
+   */
+  private syncMediaElementVolume(): void {
+    if (!this.mediaElement) return;
+    this.mediaElement.volume = this.audioSourceNode
+      ? 1
+      : this.isMuted
+        ? 0
+        : this.volume;
+  }
+
+  public stopCustomMedia(): void {
+    if (this.mediaElement) {
+      // Detach stale handlers before clearing src so a late error event cannot
+      // tear down a newly loaded file.
+      this.mediaElement.onloadedmetadata = null;
+      this.mediaElement.onerror = null;
+      try {
+        this.mediaElement.pause();
+      } catch {
+        // ignored
+      }
+      if (this.ownsMediaElement) {
+        this.mediaElement.src = '';
+      } else {
+        // For provided video element, clear src to release blob but keep element mounted.
+        this.mediaElement.removeAttribute('src');
+        try {
+          this.mediaElement.load();
+        } catch {
+          // ignored
+        }
+      }
+      this.mediaElement = null;
     }
     if (this.audioObjectUrl) {
       URL.revokeObjectURL(this.audioObjectUrl);
@@ -254,7 +367,17 @@ export class BroadcastAudioEngine {
       }
       this.audioSourceNode = null;
     }
+    this.loadedMediaKind = null;
+    this.ownsMediaElement = false;
   }
+
+  // Backward-compatible aliases
+  public playCustomAudio(): void { this.playCustomMedia(); }
+  public pauseCustomAudio(): void { this.pauseCustomMedia(); }
+  public seekCustomAudio(seconds: number): void { this.seekCustomMedia(seconds); }
+  public setCustomAudioPlaybackRate(rate: number): void { this.setCustomMediaPlaybackRate(rate); }
+  public getCustomAudioCurrentTime(): number | null { return this.getCustomMediaCurrentTime(); }
+  public stopCustomAudio(): void { this.stopCustomMedia(); }
 
   /**
    * Echo-free Microphone Capture for Live ASR
@@ -291,13 +414,11 @@ export class BroadcastAudioEngine {
     this.volume = Math.max(0, Math.min(1, vol));
     if (this.gainNode && this.audioCtx) {
       this.gainNode.gain.setValueAtTime(
-        this.isMuted ? 0 : this.volume * 0.15,
+        this.isMuted ? 0 : this.volume,
         this.audioCtx.currentTime
       );
     }
-    if (this.audioElement) {
-      this.audioElement.volume = this.isMuted ? 0 : this.volume;
-    }
+    this.syncMediaElementVolume();
   }
 
   public setMuted(muted: boolean): void {
@@ -307,19 +428,17 @@ export class BroadcastAudioEngine {
     }
     if (this.gainNode && this.audioCtx) {
       this.gainNode.gain.setValueAtTime(
-        muted ? 0 : this.volume * 0.15,
+        muted ? 0 : this.volume,
         this.audioCtx.currentTime
       );
     }
-    if (this.audioElement) {
-      this.audioElement.volume = muted ? 0 : this.volume;
-    }
+    this.syncMediaElementVolume();
   }
 
   public cleanup(): void {
     this.stopSpeech();
     this.stopAmbientTone();
-    this.stopCustomAudio();
+    this.stopCustomMedia();
     this.stopMicrophone();
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
       void this.audioCtx.close().catch(() => {});

@@ -19,7 +19,11 @@ export interface DemoSegment {
   endSeconds: number;
   timestamp: string;
   text: string;
+  /** Scripted/demo reference translation. Never used for uploaded media. */
   englishTranslation?: string;
+  /** Actual engine-produced translation for viewer-selected language. */
+  viewerTranslation?: string;
+  viewerTranslationLanguage?: BroadcastAsrLanguage;
   keywords: string[];
   entities: DemoEntity[];
 }

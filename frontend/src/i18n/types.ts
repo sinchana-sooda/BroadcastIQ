@@ -10,6 +10,43 @@ export type FutureIndianLanguage = 'ta' | 'te' | 'ml' | 'mr' | 'bn';
 export type AnyIndianLanguage = UiLanguage | FutureIndianLanguage;
 
 export type BroadcastAsrLanguage = 'en-IN' | 'hi-IN' | 'kn-IN';
+export type SpokenLanguageSetting = BroadcastAsrLanguage | 'auto';
+export type TranscriptLanguage = UiLanguage;
+
+export const SPOKEN_LANGUAGE_OPTIONS: {
+  code: SpokenLanguageSetting;
+  label: string;
+}[] = [
+  { code: 'auto', label: 'Auto-detect from audio' },
+  { code: 'en-IN', label: 'English (India) — en-IN' },
+  { code: 'hi-IN', label: 'हिन्दी (भारत) — hi-IN' },
+  { code: 'kn-IN', label: 'ಕನ್ನಡ (ಭಾರತ) — kn-IN' },
+];
+
+export const TRANSCRIPT_LANGUAGE_OPTIONS: {
+  code: TranscriptLanguage;
+  label: string;
+  bcp47: string;
+}[] = [
+  { code: 'en', label: 'English', bcp47: 'en-IN' },
+  { code: 'hi', label: 'हिन्दी', bcp47: 'hi-IN' },
+  { code: 'kn', label: 'ಕನ್ನಡ', bcp47: 'kn-IN' },
+];
+
+export function toBroadcastLanguage(code: string): BroadcastAsrLanguage | null {
+  const normalized = code.trim().toLowerCase().split('-')[0];
+  if (normalized === 'en') return 'en-IN';
+  if (normalized === 'hi') return 'hi-IN';
+  if (normalized === 'kn') return 'kn-IN';
+  return null;
+}
+
+export function transcriptLanguageToBroadcastLanguage(
+  code: TranscriptLanguage
+): BroadcastAsrLanguage {
+  const option = TRANSCRIPT_LANGUAGE_OPTIONS.find((item) => item.code === code);
+  return (option?.bcp47 ?? 'en-IN') as BroadcastAsrLanguage;
+}
 
 export interface LanguagePackMetadata {
   code: AnyIndianLanguage;
@@ -116,6 +153,27 @@ export interface TranslationDictionary {
     presetFeeds: string;
     switchPreset: string;
     uploadAudio: string;
+    uploadMedia: string;
+    uploadVideo: string;
+    transcribeMedia: string;
+    transcribingMedia: string;
+    transcribingMediaNotice: string;
+    transcriptionCompleted: string;
+    transcriptionFailed: string;
+    backendUnavailable: string;
+    spokenLanguage: string;
+    viewerTranscriptLanguage: string;
+    autoDetect: string;
+    detectedLanguage: string;
+    translateToViewer: string;
+    translating: string;
+    translationNotice: string;
+    translationCompleted: string;
+    translationFailed: string;
+    translationUnavailable: string;
+    translationAlignmentFailed: string;
+    viewerTranslationBadge: string;
+    sameLanguageNotice: string;
     liveMicIngest: string;
     stopMic: string;
     resetSession: string;
@@ -153,6 +211,8 @@ export interface TranslationDictionary {
     showTranslationToggle: string;
     browserSpeechUnavailable: string;
     customAudioNotice: string;
+    customVideoNotice: string;
+    mediaTranscriptEmpty: string;
     demoFeedBadge: string;
     focusModule: string;
     trackStory: string;

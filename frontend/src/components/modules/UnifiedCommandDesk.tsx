@@ -5,7 +5,11 @@ import { useBroadcastStore, type GraphicAsset } from '../../services/broadcastSt
 import { broadcastAudioEngine } from '../../services/audioEngine.ts';
 import { DEMO_FEEDS, STORY_CONTEXT_RECORDS, type DemoSegment } from '../../data/demoFeeds.ts';
 import { useI18n } from '../../i18n/I18nContext.tsx';
-import { BROADCAST_ASR_LANGUAGES, type BroadcastAsrLanguage } from '../../i18n/types.ts';
+import {
+  BROADCAST_ASR_LANGUAGES,
+  TRANSCRIPT_LANGUAGE_OPTIONS,
+  type BroadcastAsrLanguage,
+} from '../../i18n/types.ts';
 import { Card } from '../common/Card.tsx';
 import { Button } from '../common/Button.tsx';
 import { Badge } from '../common/Badge.tsx';
@@ -62,6 +66,11 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
     isSpeechSynthEnabled,
     setIsSpeechSynthEnabled,
     customAudioFileName,
+    mediaTranscriptSegments,
+    isTranscribingMedia,
+    mediaTranscriptionError,
+    isTranslatingMedia,
+    mediaTranslationError,
     isMicIngestActive,
     interimSpeechText,
     micStatusError,
@@ -75,6 +84,8 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
     setVolumeLevel,
     setPlaybackSpeedLevel,
     ingestCustomAudioFile,
+    transcribeUploadedMedia,
+    translateUploadedMediaTranscript,
     toggleMicrophoneStream,
     jumpToBroadcastMoment,
     liveEvents,
@@ -92,7 +103,8 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
     showToast,
   } = useBroadcastStore();
 
-  const { t, asrLanguage, setAsrLanguage, isSpeechRecognitionSupported } = useI18n();
+  const { t, asrLanguage, setAsrLanguage, transcriptLanguage, isSpeechRecognitionSupported } =
+    useI18n();
 
   const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
   const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
@@ -209,6 +221,10 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
     return `00:${mins}:${secs}:${frames}`;
   };
 
+  const selectedViewerLanguage =
+    TRANSCRIPT_LANGUAGE_OPTIONS.find((l) => l.code === transcriptLanguage) ||
+    TRANSCRIPT_LANGUAGE_OPTIONS[0];
+
   const filteredTranscriptSegments = useMemo(() => {
     return activeTranscriptSegments.filter((seg) => {
       if (
@@ -220,10 +236,20 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesText = seg.text.toLowerCase().includes(q);
-        const matchesTranslated = seg.englishTranslation?.toLowerCase().includes(q) ?? false;
+        const matchesTranslated = seg.viewerTranslation?.toLowerCase().includes(q) ?? false;
+        const matchesDemoTranslation =
+          seg.englishTranslation?.toLowerCase().includes(q) ?? false;
         const matchesSpeaker = seg.speaker.toLowerCase().includes(q);
         const matchesKeyword = seg.keywords.some((k) => k.toLowerCase().includes(q));
-        if (!matchesText && !matchesTranslated && !matchesSpeaker && !matchesKeyword) return false;
+        if (
+          !matchesText &&
+          !matchesTranslated &&
+          !matchesDemoTranslation &&
+          !matchesSpeaker &&
+          !matchesKeyword
+        ) {
+          return false;
+        }
       }
       return true;
     });
@@ -243,7 +269,7 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
         storyId: currentFeed.storyId,
         storyTag: currentFeed.shortName,
         summary: seg.text.slice(0, 65),
-        textUpdate: seg.englishTranslation || seg.text,
+        textUpdate: seg.viewerTranslation || seg.englishTranslation || seg.text,
         status: 'active',
         isSimulated: true,
       },
@@ -474,7 +500,7 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
             <span>{t.live.uploadAudio}</span>
             <input
               type="file"
-              accept="audio/*"
+              accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void ingestCustomAudioFile(file);
@@ -483,6 +509,43 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
               className="hidden"
             />
           </label>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void transcribeUploadedMedia()}
+            disabled={!customAudioFileName || isMicIngestActive || isTranscribingMedia}
+            icon={
+              isTranscribingMedia ? (
+                <RefreshCwIcon size={13} className="animate-spin" />
+              ) : (
+                <SparklesIcon size={13} />
+              )
+            }
+          >
+            {isTranscribingMedia ? t.live.transcribingMedia : t.live.transcribeMedia}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void translateUploadedMediaTranscript()}
+            disabled={
+              !customAudioFileName ||
+              isMicIngestActive ||
+              mediaTranscriptSegments.length === 0 ||
+              isTranslatingMedia
+            }
+            icon={
+              isTranslatingMedia ? (
+                <RefreshCwIcon size={13} className="animate-spin" />
+              ) : (
+                <LayersIcon size={13} />
+              )
+            }
+          >
+            {isTranslatingMedia ? t.live.translating : t.live.translateToViewer}
+          </Button>
 
           <Button
             variant="ghost"
@@ -841,6 +904,9 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                     <span className="text-[11px] font-mono text-[#64748B]">
                       ({filteredTranscriptSegments.length})
                     </span>
+                    <span className="text-[10px] font-mono text-[#22D3EE] px-1.5 py-0.5 rounded bg-[#22D3EE]/10 border border-[#22D3EE]/30">
+                      {selectedViewerLanguage.label}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -887,6 +953,29 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                   )}
                 </div>
 
+                {isTranscribingMedia && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#14B8A6]/10 border border-[#14B8A6]/30 text-[11px] text-[#2DD4BF] flex items-center gap-2">
+                    <RefreshCwIcon size={12} className="animate-spin shrink-0" />
+                    <span>{t.live.transcribingMediaNotice}</span>
+                  </div>
+                )}
+                {mediaTranscriptionError && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-[11px] text-[#FCA5A5]">
+                    {t.live.transcriptionFailed}: {mediaTranscriptionError}
+                  </div>
+                )}
+                {isTranslatingMedia && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[11px] text-[#22D3EE] flex items-center gap-2">
+                    <RefreshCwIcon size={12} className="animate-spin shrink-0" />
+                    <span>{t.live.translationNotice}</span>
+                  </div>
+                )}
+                {mediaTranslationError && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-[11px] text-[#FCA5A5]">
+                    {t.live.translationFailed}: {mediaTranslationError}
+                  </div>
+                )}
+
                 {/* Scrollable Transcript Feed */}
                 <div
                   ref={transcriptScrollRef}
@@ -897,7 +986,19 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                       const isCurrent =
                         isDemoAudioLoaded &&
                         playbackTime >= seg.startSeconds &&
-                        playbackTime <= seg.endSeconds;
+                        playbackTime < seg.endSeconds;
+                      const verifiedViewerTranslation = seg.viewerTranslation;
+                      const demoReferenceTranslation = customAudioFileName
+                        ? undefined
+                        : seg.englishTranslation;
+                      const displayedTranslation =
+                        verifiedViewerTranslation ?? demoReferenceTranslation;
+                      const translationBadge = verifiedViewerTranslation
+                        ? t.live.viewerTranslationBadge
+                        : t.live.asrTranslationBadge;
+                      const translationLangCode = verifiedViewerTranslation
+                        ? seg.viewerTranslationLanguage?.split('-')[0].toUpperCase() || '—'
+                        : 'EN';
 
                       return (
                         <div
@@ -965,15 +1066,30 @@ export const UnifiedCommandDesk: React.FC<UnifiedCommandDeskProps> = ({
                           </div>
 
                           {/* Original Verbatim Transcript */}
-                          <p className="text-[#F8FAFC] leading-relaxed text-[13px]">{seg.text}</p>
+                          <div className="text-[#F8FAFC] leading-relaxed text-[13px]">
+                            <span className="font-mono text-[10px] text-[#94A3B8] font-semibold mr-2">
+                              [{t.live.asrOriginalBadge}]
+                            </span>
+                            <span>{seg.text}</span>
+                          </div>
 
-                          {/* Distinct English Translation Reference (only when original script is Hindi/Kannada) */}
-                          {showTranslations && seg.englishTranslation && (
-                            <div className="mt-2 px-2.5 py-1.5 rounded bg-[#090E17] border-l-2 border-[#14B8A6] text-[11px] text-[#94A3B8]">
-                              <span className="font-mono text-[10px] text-[#14B8A6] font-semibold mr-2">
-                                [{t.live.asrTranslationBadge}]
+                          {/* Engine translation for uploads, scripted reference for demo feeds only */}
+                          {showTranslations && displayedTranslation && (
+                            <div
+                              className={`mt-2 px-2.5 py-1.5 rounded text-[11px] border-l-2 ${
+                                verifiedViewerTranslation
+                                  ? 'bg-[#22D3EE]/10 border-[#22D3EE] text-[#CBD5E1]'
+                                  : 'bg-[#090E17] border-[#14B8A6] text-[#94A3B8]'
+                              }`}
+                            >
+                              <span
+                                className={`font-mono text-[10px] font-semibold mr-2 ${
+                                  verifiedViewerTranslation ? 'text-[#22D3EE]' : 'text-[#14B8A6]'
+                                }`}
+                              >
+                                [{translationBadge} · {translationLangCode}]
                               </span>
-                              <span>{seg.englishTranslation}</span>
+                              <span>{displayedTranslation}</span>
                             </div>
                           )}
 
